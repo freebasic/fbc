@@ -122,6 +122,7 @@ Version 1.20.0
 - gas64: SysV: UDTs of 14 bytes returned in 2 registers failed to link with "undefined reference to `rax8'"
 - gas64: fixes for profiling (-profile), byval UDTs copied on the stack, '-NNN[rbp] + 8' operands and MPUSH array size (SARG)
 - gas64: linux and freebsd: the objects had no .note.GNU-stack section, ld made the stack of the programs executable and warned 'missing .note.GNU-stack section implies executable stack'
+- fbc: wstring constant names were sized with the host wchar size instead of the target's, overflowing when cross compiling from Windows to Android/Linux
 
 
 Version 1.10.3
