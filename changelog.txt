@@ -76,6 +76,7 @@ Version 1.20.0
 - sf.net #1013 : NEW uses callocate instead allocate + memset(0) as it's faster (SARG)
 - sf.net #1013 (gas64) : memfill calls MEMSET if area size is greater than 64 bytes as it's faster (SARG)
 - fbc: new syntax 'end while' equivalent to 'wend'. wend syntax remains valid (SARG)
+- fbc: darwin: #inclib "framework:Name" links with -framework Name (Cocoa, UIKit, ...)
 
 [fixed]
 - github #410: give consistent floating point comparisons results involving NaNs.
@@ -122,6 +123,9 @@ Version 1.20.0
 - gas64: SysV: UDTs of 14 bytes returned in 2 registers failed to link with "undefined reference to `rax8'"
 - gas64: fixes for profiling (-profile), byval UDTs copied on the stack, '-NNN[rbp] + 8' operands and MPUSH array size (SARG)
 - gas64: linux and freebsd: the objects had no .note.GNU-stack section, ld made the stack of the programs executable and warned 'missing .note.GNU-stack section implies executable stack'
+- fbc: darwin: link with the SDK of macOS (-syslibroot from SDKROOT or xcrun) and -arch arm64 for aarch64; the obsolete -macosx_version_min 10.4 is replaced by one minimum version (MACOSX_DEPLOYMENT_TARGET, 11.0 by default) given to gcc/clang, as and ld (a different one gave a warning of ld for each object)
+- fbc: darwin: no crt objects and no libgcc are linked, the startup code and the runtime of clang are in libSystem
+- fbc: darwin: -dll links with -dylib -install_name and -export with -export_dynamic of the ld of Apple
 
 
 Version 1.10.3
