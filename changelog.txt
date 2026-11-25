@@ -37,6 +37,7 @@ Version 1.20.0
 - fbc: procedures named like an asm keyword or register (e.g. 'sub rax') are allowed, a '$' suffix is added to the name; a warning is still given if they are ALIASed or EXPORTed (SARG)
 - fbc: variables named like an asm keyword or register are allowed, except EXTERN ones (warning) (SARG)
 - fbc: a BYREF AS ANY parameter of a declaration still accepts any type in calls placed after the procedure body, which declares a typed parameter (SARG)
+- fbc: BYREF is allowed for array parameters (they are always passed by descriptor); BYVAL is still an error, now with the message 'BYVAL not allowed for array parameters, only BYREF or no specifier' (SARG)
 
 [added]
 - x86_64: optimize SHL MOD INTDIV to use 32-bit operation when result will be converted to long/ulong
