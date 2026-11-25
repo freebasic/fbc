@@ -134,6 +134,8 @@ Version 1.20.0
 - gas64: fixes in memfill/memset and a duplicated line in memfill (SARG)
 - gas64: fixes for the stack alignment of local variables and parameters, the float count in al for variadic calls on linux and a register leak in variadic calls on linux (SARG)
 - gas64: a copy of more than 8 bytes (e.g. returning a 15-byte UDT) lost its source address after the first 8 bytes
+- gas64: a SINGLE/DOUBLE value converted to BOOLEAN was rounded to an integer first, so values like 0.3 became FALSE (SARG)
+- gas64: fixes in reg_freeable: decision block reviewed, [rxx+ryy] cases completed (SARG)
 
 
 Version 1.10.3
