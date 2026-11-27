@@ -143,6 +143,7 @@ Version 1.20.0
 - fbc: -lang qb: __LOWORD() and __HIBYTE() kept the higher bits of the value, the mask constants were 16-bit INTEGER (SARG)
 - fbc: a macro called without parentheses and followed by a comment (e.g. 'VA foo 'comment') swallowed the next line at module level (SARG)
 - gas64: \uNNNN and \UNNNNNNNN escapes were counted as 2 or 4 characters, so literals that fit gave 'Literal string too big, truncated', e.g. 'dim shared as wstring * 2 w = !"\u28F4"' (SARG)
+- fbc: \uNNNN and \UNNNNNNNN escapes were counted as 2 or 4 characters, so with -gen gas and -gen gas64 literals that fit gave 'Literal string too big, truncated', e.g. 'dim shared as wstring * 2 w = !"\u28F4"' (SARG)
 
 
 Version 1.10.3
