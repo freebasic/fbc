@@ -3346,6 +3346,11 @@ private sub _emitend( )
 		dbg_emitstr()
 	end if
 
+	'' ELF objects: the stack is not executable (without the note ld warns and makes the stack executable)
+	if ctx.systemv andalso ctx.target<>FB_COMPTARGET_DARWIN then
+		asm_section(".note.GNU-stack,"""",@progbits")
+	end if
+
 	' flush all sections to file
 	if( put( #env.outf.num, , ctx.head_txt ) <> 0 ) then
 	end if

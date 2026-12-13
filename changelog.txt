@@ -121,6 +121,7 @@ Version 1.20.0
 - gas64: SysV: storing a UDT returned in 2 registers into an array element, through a pointer or with -exx lost or corrupted fields, and fbc crashed on '*p = f()' (SARG)
 - gas64: SysV: UDTs of 14 bytes returned in 2 registers failed to link with "undefined reference to `rax8'"
 - gas64: fixes for profiling (-profile), byval UDTs copied on the stack, '-NNN[rbp] + 8' operands and MPUSH array size (SARG)
+- gas64: linux and freebsd: the objects had no .note.GNU-stack section, ld made the stack of the programs executable and warned 'missing .note.GNU-stack section implies executable stack'
 
 
 Version 1.10.3
