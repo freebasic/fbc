@@ -21,6 +21,10 @@ SUITE( fbc_tests.wstring_.print_redirect )
 	'' redirect stdout (fd 1) to TESTFILE, PRINT the wstring, restore
 	'' stdout and return the bytes written to the file
 	private function hPrintRedirected( byref w as const wstring ) as string
+		'' a graphics screen left open by an earlier test (gfx/point.bas
+		'' and others) would get the PRINT, so go back to the console
+		screen 0
+
 		dim as FILE ptr f = fopen( TESTFILE, "wb" )
 		if( f = NULL ) then
 			return ""
