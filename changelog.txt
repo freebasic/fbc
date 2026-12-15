@@ -143,8 +143,8 @@ Version 1.20.0
 - gas64: SysV: a UDT of 1 to 7 bytes returned by a function and stored into an array element or through a pointer overwrote the following bytes (SARG)
 - fbc: -lang qb: __LOWORD() and __HIBYTE() kept the higher bits of the value, the mask constants were 16-bit INTEGER (SARG)
 - fbc: a macro called without parentheses and followed by a comment (e.g. 'VA foo 'comment') swallowed the next line at module level (SARG)
-- gas64: \uNNNN and \UNNNNNNNN escapes were counted as 2 or 4 characters, so literals that fit gave 'Literal string too big, truncated', e.g. 'dim shared as wstring * 2 w = !"\u28F4"' (SARG)
 - fbc: \uNNNN and \UNNNNNNNN escapes were counted as 2 or 4 characters, so with -gen gas and -gen gas64 literals that fit gave 'Literal string too big, truncated', e.g. 'dim shared as wstring * 2 w = !"\u28F4"' (SARG)
+- fbc: a STRING * N field of a UDT without constructor was filled with 0 instead of spaces when that UDT was a field of a UDT with a constructor (e.g. an implicit one), reported by fxm (Avata, SARG)
 
 
 Version 1.10.3
