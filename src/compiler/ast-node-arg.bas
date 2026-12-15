@@ -331,7 +331,7 @@ private sub hCheckByrefParam _
 		'' but should we warn specifically about passing 0? At least for CLEAR,
 		'' this doesn't seem like a common typo.
 		''
-		if( is_byref_void and not astIsCONST( t ) ) then
+		if( (is_byref_void = TRUE) andalso (astIsCONST( t ) = FALSE) ) then
 			errReportWarn( FB_WARNINGMSG_BYREFTEMPVAR )
 		end if
 

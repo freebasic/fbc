@@ -1515,7 +1515,7 @@ function hWStr2long( byref txt as wstring, byref value as long ) as integer
 		return FALSE
 	end if
 
-	dim s as WSTRING_CHAR ptr = strptr(txt)
+	dim s as WSTRING_CHAR ptr = cast( WSTRING_CHAR ptr, strptr(txt) )
 
 	if( s = NULL orelse *s = CHAR_NULL ) then
 		return FALSE
