@@ -4428,7 +4428,9 @@ end sub
 private sub optim_mult(byref op1 as string,byref op2 as string,byval valitg as integer,byval imm as integer)
 	''0,1,2,4,8,16, etc are already optimized by storing 0, doing nothing or using shl
 	if imm=IR_VREGTYPE_IMM then
-		select case as const valitg
+		'' no AS CONST: fbc 1.05.0 (used to bootstrap) fails with 'Range too large'
+		'' when negative and positive cases are mixed
+		select case valitg
 			Case -1
 				asm_code("neg "+op1)
 			Case -2
