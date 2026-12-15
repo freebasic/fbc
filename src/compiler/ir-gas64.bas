@@ -1489,7 +1489,10 @@ private sub reg_freeable(byref lineasm as string)
 				ctx.jmppass=2
 				reghandle(regfound12)=KREGFREE
 			case KDIV,KPUSH,KCALL,KJMP
-				reghandle(regfound12)=KREGFREE
+				'' no register for push/call/jmp with an immediate or a memory operand
+				if regfound12<>-1 then
+					reghandle(regfound12)=KREGFREE
+				end if
 			case else
 				if regfound12=regfound22 andalso regfound12<>-1 then
 					if instruc<>KADD then 'in multiplication optim ("add "+op1+", "+op1)
