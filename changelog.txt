@@ -123,6 +123,10 @@ Version 1.20.0
 - gas64: fixes for profiling (-profile), byval UDTs copied on the stack, '-NNN[rbp] + 8' operands and MPUSH array size (SARG)
 - gas64: linux and freebsd: the objects had no .note.GNU-stack section, ld made the stack of the programs executable and warned 'missing .note.GNU-stack section implies executable stack'
 - fbc: -gen gas: linux and freebsd: the objects had no .note.GNU-stack section either, the stack of 32-bit programs was executable (tests/crt/stack-not-executable.bas failed on linux-x86)
+- gas64: -0.0 passed as a SINGLE/DOUBLE constant argument lost its sign (SARG)
+- gas64: win64: a floating point constant passed to a variadic procedure (e.g. printf("%g", 1.5)) was not copied to the integer register, the callee read garbage (SARG)
+- gas64: SysV: a negative SINGLE constant passed on the stack (e.g. the 9th float argument) failed to assemble with "operand size mismatch for `push'"
+- gas64: fixes for registers not freed after 'jmp' and 'ucomiss'/'ucomisd', SELECT CASE AS CONST jump tables, CVA_LIST parameters on linux and UDTs returned in 2 registers stored to temporary variables (SARG)
 
 
 Version 1.10.3
