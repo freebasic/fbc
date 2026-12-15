@@ -3347,7 +3347,7 @@ private sub _emitend( )
 	end if
 
 	'' ELF objects: the stack is not executable (without the note ld warns and makes the stack executable)
-	if ctx.systemv andalso ctx.target<>FB_COMPTARGET_DARWIN then
+	if ctx.systemv=true andalso ctx.target<>FB_COMPTARGET_DARWIN then
 		asm_section(".note.GNU-stack,"""",@progbits")
 	end if
 
