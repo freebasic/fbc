@@ -986,6 +986,9 @@ private function hCallFieldCtor _
 	assert( symbIsDescriptor( fld ) = FALSE )  '' should have had an initree
 	assert( symbIsRef( fld ) = FALSE )  '' reference? ditto
 
+	dim as integer fillchar = 0
+	dim as integer fldtype = symbGetType( fld )
+
 	'' Fake dynamic array field that didn't have an initree - nothing to do
 	if( symbIsDynamic( fld ) ) then
 		assert( symbGetTypeIniTree( fld ) = NULL )
@@ -1016,10 +1019,19 @@ private function hCallFieldCtor _
 		                         astNewCONSTi( 0, FB_DATATYPE_UINT ), _
 		                         AST_OPOPT_ISINI )
 	else
+		if( fldtype = FB_DATATYPE_FIXSTR ) then
+			fillchar = 32
+		elseif( (typeGetPtrCnt( fldtype ) = 0) andalso _
+			(typeGetDtOnly( fldtype ) = FB_DATATYPE_STRUCT) andalso _
+			(symbGetSubtype( fld ) <> NULL) ) then
+			if( symbGetUDTHasFilledField( symbGetSubtype( fld ) ) ) then
+				fillchar = 32
+			end if
+		end if
 		function = astNewMEM( AST_OP_MEMFILL, _
 		                      astBuildVarField( this_, fld ), _
 		                      astNewCONSTi( symbGetRealSize( fld ) ), _
-		                      0, iif( (symbGetType( fld ) = FB_DATATYPE_FIXSTR), 32, 0 ) )
+		                      0, fillchar )
 	end if
 end function
 

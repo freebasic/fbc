@@ -679,7 +679,7 @@ function hReEscape _
 					src += 1
 				next
 
-				textlen += 2
+				textlen += 1
 
 				continue do
 
@@ -726,7 +726,12 @@ function hReEscape _
 					dst[7] = hHexChar( value )
 					dst += 8
 
-					textlen += 4
+					'' a surrogate pair if wstring is 16-bit
+					if( typeGetSize( FB_DATATYPE_WCHAR ) = 2 ) then
+						textlen += 2
+					else
+						textlen += 1
+					end if
 
 				else
 
@@ -741,7 +746,7 @@ function hReEscape _
 					dst[3] = hHexChar( value )
 					dst += 4
 
-					textlen += 2
+					textlen += 1
 
 				end if
 
@@ -960,7 +965,7 @@ function hReEscapeW _
 					src += 1
 				next
 
-				textlen += 2
+				textlen += 1
 
 				continue do
 
@@ -1006,7 +1011,12 @@ function hReEscapeW _
 					dst[7] = hHexChar( value )
 					dst += 8
 
-					textlen += 4
+					'' a surrogate pair if wstring is 16-bit
+					if( typeGetSize( FB_DATATYPE_WCHAR ) = 2 ) then
+						textlen += 2
+					else
+						textlen += 1
+					end if
 
 				else
 
@@ -1021,7 +1031,7 @@ function hReEscapeW _
 					dst[3] = hHexChar( value )
 					dst += 4
 
-					textlen += 2
+					textlen += 1
 
 				end if
 
@@ -1505,7 +1515,7 @@ function hWStr2long( byref txt as wstring, byref value as long ) as integer
 		return FALSE
 	end if
 
-	dim s as WSTRING_CHAR ptr = strptr(txt)
+	dim s as WSTRING_CHAR ptr = cast( WSTRING_CHAR ptr, strptr(txt) )
 
 	if( s = NULL orelse *s = CHAR_NULL ) then
 		return FALSE
