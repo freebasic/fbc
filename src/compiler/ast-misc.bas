@@ -434,6 +434,12 @@ sub astReplaceSymbolOnTree _
 		n->sym = new_sym
 	end if
 
+	'' the subtype too, e.g. a descriptor type cloned from a TYPEINI's temp
+	'' scope, the old one is deleted with the temp scope by astTempScopeDelete()
+	if( n->subtype = old_sym ) then
+		n->subtype = new_sym
+	end if
+
 	'' assuming no other complex node will be on the
 	'' tree (TypeIniTree's won't have blocks, breaks, etc)
 
