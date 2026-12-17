@@ -7608,6 +7608,12 @@ private sub _close( )
 	''
 	edbgEmitFooter( )
 
+	'' ELF objects: the stack is not executable (without the note ld warns
+	'' and makes the stack of the whole program executable)
+	if( env.target.options and FB_TARGETOPT_ELF ) then
+		outEx( ".section .note.GNU-stack,"""",@progbits" + NEWLINE )
+	end if
+
 	''
 	if( close( #env.outf.num ) <> 0 ) then
 		'' ...

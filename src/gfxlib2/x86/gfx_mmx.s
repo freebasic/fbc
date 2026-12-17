@@ -478,3 +478,9 @@ LABEL(alpha_mask_next_line)
 
 
 FUNC(fb_MMX_code_end)
+
+/* ELF objects: the stack is not executable (without the note ld makes
+   the stack of the whole program executable) */
+#ifdef __ELF__
+.section .note.GNU-stack,"",@progbits
+#endif
