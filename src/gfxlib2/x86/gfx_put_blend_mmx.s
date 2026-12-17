@@ -291,3 +291,9 @@ LABEL(blend4_next_line)
 	FREE_LOCALS(3)
 	popl %ebp
 	ret
+
+/* ELF objects: the stack is not executable (without the note ld makes
+   the stack of the whole program executable) */
+#ifdef __ELF__
+.section .note.GNU-stack,"",@progbits
+#endif

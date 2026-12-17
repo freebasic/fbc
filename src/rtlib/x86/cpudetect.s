@@ -91,3 +91,9 @@ cpudetect_exit:
 	pop	ebx
 	pop	ebp
 	ret
+
+/* ELF objects: the stack is not executable (without the note ld makes
+   the stack of the whole program executable) */
+#ifdef __ELF__
+.section .note.GNU-stack,"",@progbits
+#endif

@@ -31,6 +31,13 @@ Version 1.20.0
 - __FB_QUERY_SYMBOL__( fbc.FB_QUERY_SYMBOL.mangletype, symbol ) returns the mangled type name of symbol
 - headers: portaudio version 19.7.0 - based on pa_stable_v190700_20210406
 - gas64: improve performance of gas64 back-end (SARG)
+- gas64: faster memfill and memcopy (SSE with an overlapping tail, memset on linux) (SARG)
+- gas64: optimization: variadic calls with float arguments (SARG)
+- gas64: optimizations: zero assignment of floats in procedure calls, stack alignment on linux, faster compilation in hdocall, comments moved to asm_info (SARG)
+- fbc: procedures named like an asm keyword or register (e.g. 'sub rax') are allowed, a '$' suffix is added to the name; a warning is still given if they are ALIASed or EXPORTed (SARG)
+- fbc: variables named like an asm keyword or register are allowed, except EXTERN ones (warning) (SARG)
+- fbc: a BYREF AS ANY parameter of a declaration still accepts any type in calls placed after the procedure body, which declares a typed parameter (SARG)
+- fbc: BYREF is allowed for array parameters (they are always passed by descriptor); BYVAL is still an error, now with the message 'BYVAL not allowed for array parameters, only BYREF or no specifier' (SARG)
 
 [added]
 - x86_64: optimize SHL MOD INTDIV to use 32-bit operation when result will be converted to long/ulong
@@ -123,6 +130,25 @@ Version 1.20.0
 - gas64: fixes for profiling (-profile), byval UDTs copied on the stack, '-NNN[rbp] + 8' operands and MPUSH array size (SARG)
 - gas64: linux and freebsd: the objects had no .note.GNU-stack section, ld made the stack of the programs executable and warned 'missing .note.GNU-stack section implies executable stack'
 - fbc: IIF() and SELECT CASE on wstrings leaked the temporary wstring returned by a function or a concatenation, e.g. 'iif( cond, trim( w ), left( w, n ) )', it's deleted now after it was copied
+- rtlib: unix: PRINT of a wstring to redirected/piped stdout wrote raw wchar_t instead of UTF-8
+- fbc: wstring constant names were sized with the host wchar size instead of the target's, overflowing when cross compiling from Windows to Android/Linux
+- fbc: libgcc was linked before the object files, leaving helpers such as __addtf3 (aarch64 long double) undefined
+- fbc: -gen gas: linux and freebsd: the objects had no .note.GNU-stack section either, the stack of 32-bit programs was executable (tests/crt/stack-not-executable.bas failed on linux-x86)
+- gas64: -0.0 passed as a SINGLE/DOUBLE constant argument lost its sign (SARG)
+- gas64: win64: a floating point constant passed to a variadic procedure (e.g. printf("%g", 1.5)) was not copied to the integer register, the callee read garbage (SARG)
+- gas64: SysV: a negative SINGLE constant passed on the stack (e.g. the 9th float argument) failed to assemble with "operand size mismatch for `push'"
+- gas64: fixes for registers not freed after 'jmp' and 'ucomiss'/'ucomisd', SELECT CASE AS CONST jump tables, CVA_LIST parameters on linux and UDTs returned in 2 registers stored to temporary variables (SARG)
+- gas64: writing through a pointer with an offset to a shared variable, e.g. '*(cast(integer ptr, varptr(g.s)) + 1) = 0', failed to assemble (peephole optimization #04) (SARG)
+- gas64: fixes in memfill/memset and a duplicated line in memfill (SARG)
+- gas64: fixes for the stack alignment of local variables and parameters, the float count in al for variadic calls on linux and a register leak in variadic calls on linux (SARG)
+- gas64: a copy of more than 8 bytes (e.g. returning a 15-byte UDT) lost its source address after the first 8 bytes
+- gas64: a SINGLE/DOUBLE value converted to BOOLEAN was rounded to an integer first, so values like 0.3 became FALSE (SARG)
+- gas64: fixes in reg_freeable: decision block reviewed, [rxx+ryy] cases completed (SARG)
+- gas64: SysV: a UDT of 1 to 7 bytes returned by a function and stored into an array element or through a pointer overwrote the following bytes (SARG)
+- fbc: -lang qb: __LOWORD() and __HIBYTE() kept the higher bits of the value, the mask constants were 16-bit INTEGER (SARG)
+- fbc: a macro called without parentheses and followed by a comment (e.g. 'VA foo 'comment') swallowed the next line at module level (SARG)
+- fbc: \uNNNN and \UNNNNNNNN escapes were counted as 2 or 4 characters, so with -gen gas and -gen gas64 literals that fit gave 'Literal string too big, truncated', e.g. 'dim shared as wstring * 2 w = !"\u28F4"' (SARG)
+- fbc: a STRING * N field of a UDT without constructor was filled with 0 instead of spaces when that UDT was a field of a UDT with a constructor (e.g. an implicit one), reported by fxm (Avata, SARG)
 
 
 Version 1.10.3
