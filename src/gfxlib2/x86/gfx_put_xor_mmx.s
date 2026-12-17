@@ -88,3 +88,9 @@ LABEL(xor_next_line)
 	FREE_LOCALS(1)
 	popl %ebp
 	ret
+
+/* ELF objects: the stack is not executable (without the note ld makes
+   the stack of the whole program executable) */
+#ifdef __ELF__
+.section .note.GNU-stack,"",@progbits
+#endif

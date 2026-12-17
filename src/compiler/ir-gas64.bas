@@ -163,6 +163,8 @@ declare sub cfi_windows_asm_code(byval statement as string)
 	hWriteasm64("#")
 #endmacro
 
+#define RIGHT1(s) s[len(s)-1] ''get the first right character faster than right(s,1)
+
 #ifdef __GAS64_DEBUG__
 	#define NEWLINE2 NEWLINE+"   "
 #else
@@ -179,7 +181,7 @@ declare sub cfi_windows_asm_code(byval statement as string)
 #define KREGUPPER 15 ''registers 0 to 15 / 16=rip /17=dummy reg to avoid crash
 #define KNOTFOUND -1
 #define KSIZEPROCTXT 4000000 ''initial size of proc_txt used for speed up text adding
-
+#define KGOSUBSTK 88 ''GOSUB frame: 8 parameters max,rounded so the frame stays 16-byte aligned
 '' used by ASM64_REGROOM.status (TODO: use a named enum for readability???)
 #define KROOMFREE -1
 #define KROOMMARKED -2
@@ -472,6 +474,7 @@ dim shared as integer pushnbstr
 dim shared as longint pushsize ''counts the *padded* bytes the pending pushes will move RSP by
 dim shared as longint pushpad ''the extra 16-byte realignment.
 
+dim shared as string  asm_section_current
 
 ''  Return the KREG_* index of a 64-bit register NAME, or KNOTFOUND.
 ''  Used instead of tests like  op2[0] <> asc("r")  ,which also accepts any
@@ -492,11 +495,12 @@ end function
 ''  gave "", valint("") gave 0, and the operand silently became the literal
 ''  "8[rbp]" - the saved RETURN ADDRESS.
 private function hTryRbpOffset( byref op as string, byref outop as string, byval delta as integer ) as integer
-	dim as integer p = instr( op, "[rbp]" )
-	if p <= 1 then return FALSE                  '' no "[rbp]", or nothing before it
-	if p + 4 <> len( op ) then return FALSE      '' "[rbp]" must be the whole tail
-	outop = str( valint( left( op, p - 1 ) ) + delta ) + "[rbp]"
-	return TRUE
+	dim as integer l = len(op)
+	if l > 5 andalso right(op, 5) = "[rbp]" then
+		'' ValInt to get the number
+		outop = str(valint(op) + delta) + "[rbp]"
+		return TRUE
+	end if
 end function
 '' ================== for optimization =========================================================
 ''see comment in reg_freeable about use of *<var ptr> for comparing string
@@ -714,8 +718,8 @@ private sub check_optim(byref code as string)
 		end if
 		exit sub
 	else
-		select case left(code,4)
-			case "adds","subs","muls","divs"
+		select case *schptrl
+			case cvl("adds"),cvl("subs"),cvl("muls"),cvl("divs")
 				poschar1=instr(code," ")
 				instruc=left(code,poschar1-1)
 				poschar2=instr(code,",")
@@ -751,9 +755,23 @@ private sub check_optim(byref code as string)
 	if flag=KUSE_LEA then
 		if instr(part1,"["+prevpart1+"]") then
 			''check register or immediate
-			if part2[0]=asc("r") Or part2[0]=asc("e") or (asc(Right(part2,1))>=48 and asc(right(part2,1))<=57) then
+			if part2[0]=asc("r") Or part2[0]=asc("e") or (RIGHT1(part2)>=48 and RIGHT1(part2)<=57) then
 				''OPTIMIZATION 4 lea
-				newcode=instruc+" "+mid(part1,1,instr(part1,"[")-1)+prevpart2+", "+part2
+				if prevpart2[0]<=asc("9") then
+					newcode=instruc+" "+mid(part1,1,instr(part1,"[")-1)+prevpart2+", "+part2
+				else
+					''lea r11, STRG$[rip+0]
+					''mov QWORD PTR 8[r11], 0    --> mov QWORD PTR STRG[rip+8], 0
+					dim as integer spacepos=instr(instr(part1," ")+1,part1," ") ''second space
+					newcode=instruc+" "+mid(part1,1,spacepos) ''mov QWORD PTR
+					newcode+=left(prevpart2,len(prevpart2)-1) ''STRG[rip
+					asm_info("trace here")
+					dim as string tempoffset = mid(part1,spacepos+1,instr(part1,"[")-spacepos-1)
+					if len(tempoffset)<>0 then
+						newcode+="+"+tempoffset ''+8
+					end if
+					newcode+="], "+part2 ''8], 0
+				end if
 				#ifdef __GAS64_DEBUG__
 					mid(ctx.proc_txt,prevwpos)="#04"
 					writepos=len(ctx.proc_txt)+len(code)+9
@@ -810,14 +828,14 @@ private sub check_optim(byref code as string)
 
 	if part2=prevpart1 then
 		if part1=prevpart2 then
-			if instr(part2,"[")<>0 and (right(part1,1)="d" or part1[0]=asc("e")) then
+			if instr(part2,"[")<>0 and (RIGHT1(part1)=asc("d") or part1[0]=asc("e")) then
 				''to avoid issue if after 64bit register is used with xmm
 				#ifdef __GAS64_DEBUG__
 					writepos=len(ctx.proc_txt)+len(code)+9
-					code="#01"+code+newline+"   "+"and "+part1+" ,0xFFFFFFFF"
+					code="#01"+code+newline+"   "+"and "+part1+", 0xFFFFFFFF"
 				#else
 					writepos=len(ctx.proc_txt)+len(code)+3
-					code="and "+part1+" ,0xFFFFFFFF"
+					code="and "+part1+", 0xFFFFFFFF"
 				#endif
 			else
 				#ifdef __GAS64_DEBUG__ ''otherwise no output code
@@ -828,7 +846,7 @@ private sub check_optim(byref code as string)
 			End If
 		else
 			''direct simple register ?
-			if prevpart2[0]=asc("r") and right(part1,1)<>"d" and part1[0]<>asc("e") then
+			if prevpart2[0]=asc("r") and RIGHT1(part1)<>asc("d") and part1[0]<>asc("e") then
 				if instr(prevpart1,"[")<>0 then
 					''OPTIMIZATION 2-1   with [] so keep the line
 					if part1[0]=asc("x") then
@@ -864,7 +882,7 @@ private sub check_optim(byref code as string)
 			elseif prevpart2[0]=asc("x") then
 				if instr(prevpart1,"[")<>0 then
 					''OPTIMIZATION 3-1
-					if part1[0]=asc("e") orelse right(part1,1)="d" then
+					if part1[0]=asc("e") orelse RIGHT1(part1)=asc("d") then
 						instruc="movd"
 					elseif previnstruc="movss" then
 						instruc="movss"
@@ -932,11 +950,11 @@ private sub check_optim(byref code as string)
 					EndIf
 				End If
 
-				if part1[0]=asc("e") or right(part1,1)="d" then
+				if part1[0]=asc("e") or RIGHT1(part1)=asc("d") then
 					''dest 32bit register
-					if prevpart2[0]<>asc("e") and right(prevpart2,1)<>"d" then
+					if prevpart2[0]<>asc("e") and RIGHT1(prevpart2)<>asc("d") then
 						''source 64bit (else keep prevpart2 as it)
-						if right(prevpart2,1)>="a" then
+						if RIGHT1(prevpart2)>=asc("a") then
 							''rax to rdi --> eax to edi
 							prevpart2="e"+right(prevpart2,2)
 						else
@@ -965,7 +983,7 @@ private sub check_optim(byref code as string)
 					#ifdef __GAS64_DEBUG__
 						code="#20"+code+newline+"   "+"xor "+part1+", "+part1+" #20"
 					#else
-						code="xor "+part1+", "+part1+" #20"
+						code="xor "+part1+", "+part1
 					#endif
 				else
 					#ifdef __GAS64_DEBUG__
@@ -1006,6 +1024,7 @@ end sub
 #define KADD 5
 #define KCALL 6
 #define KPUSH 7
+#define KJMP 8
 
 '======================================================
 '' using *<long ptr> and *<short ptr> to avoid left() and tempo string in string comparison and so speed up greatly compilation
@@ -1077,6 +1096,7 @@ private sub reg_freeable(byref lineasm as string)
 		instruc=KCALL
 		linstruc=5
 	elseif *schptrl=cvl("jmp ") then
+		instruc=KJMP
 	elseif *schptrl=cvl("push") then
 		instruc=KPUSH
 		linstruc=5
@@ -1092,6 +1112,8 @@ private sub reg_freeable(byref lineasm as string)
 		linstruc=5
 	elseif *schptrl=cvl("divs") then
 		linstruc=5
+	elseif *schptrl=cvl("ucom") then
+		linstruc=8
 	elseif *schptrs=cvshort("cv") then
 		if len(lineasm)<9 then exit sub '' A real cvtXXXX instruction is at least 9 characters long.
 		if schptrb[8]=asc(" ") then
@@ -1154,53 +1176,53 @@ private sub reg_freeable(byref lineasm as string)
 			end if
 		End If
 
-		if instruc=KMOV then ''mov can have 3 operands even 2 identical
-			search(asc("+"))
-			if ichar <> -1 then
-				schptrb+=ichar
-				schptrl=cast(long ptr,schptrb)
-				if *schptrl=cvl("+rbp") then
-					regfound3=KREG_RIP ''rbp just a trick
-				elseif *schptrl=cvl("+r11") then
-					regfound3=KREG_R11
-				elseif *schptrl=cvl("+r10") then
-					regfound3=KREG_R10
-				elseif *schptrl=cvl("+rax") then
-					regfound3=KREG_RAX
-				elseif *schptrl=cvl("+r12") then
-					regfound3=KREG_R12
-				elseif *schptrl=cvl("+r13") then
-					regfound3=KREG_R13
-				elseif *schptrl=cvl("+r14") then
-					regfound3=KREG_R14
-				elseif *schptrl=cvl("+r15") then
-					regfound3=KREG_R15
-				elseif *schptrl=cvl("+rbx") then
-					regfound3=KREG_RBX
-				elseif *schptrl=cvl("+rcx") then
-					regfound3=KREG_RCX
-				elseif *schptrl=cvl("+rdx") then
-					regfound3=KREG_RDX
-				elseif *schptrl=cvl("+rsi") then
-					regfound3=KREG_RSI
-				elseif *schptrl=cvl("+rdi") then
-					regfound3=KREG_RDI
-				elseif *schptrl=cvl("+rsp") then
-					regfound3=KREG_RIP ''rsp just a trick
-				elseif *schptrl=cvl("+rip") then
-					regfound3=KREG_RIP
-				else
-					bptr=schptrb
-					bptr+=1
-					schptrs=cast(short ptr,bptr)
-					if *schptrs=cvshort("r8") then
-						regfound3=KREG_R8
-					elseif *schptrs=cvshort("r9") then
-						regfound3=KREG_R9
-					end if
+		'' some instructions can have 3 operands even 2 identical (eg mov, lea, add,...)
+		search(asc("+"))
+		if ichar <> -1 then
+			schptrb+=ichar
+			schptrl=cast(long ptr,schptrb)
+			if *schptrl=cvl("+rbp") then
+				regfound3=KREG_RIP ''rbp just a trick
+			elseif *schptrl=cvl("+r11") then
+				regfound3=KREG_R11
+			elseif *schptrl=cvl("+r10") then
+				regfound3=KREG_R10
+			elseif *schptrl=cvl("+rax") then
+				regfound3=KREG_RAX
+			elseif *schptrl=cvl("+r12") then
+				regfound3=KREG_R12
+			elseif *schptrl=cvl("+r13") then
+				regfound3=KREG_R13
+			elseif *schptrl=cvl("+r14") then
+				regfound3=KREG_R14
+			elseif *schptrl=cvl("+r15") then
+				regfound3=KREG_R15
+			elseif *schptrl=cvl("+rbx") then
+				regfound3=KREG_RBX
+			elseif *schptrl=cvl("+rcx") then
+				regfound3=KREG_RCX
+			elseif *schptrl=cvl("+rdx") then
+				regfound3=KREG_RDX
+			elseif *schptrl=cvl("+rsi") then
+				regfound3=KREG_RSI
+			elseif *schptrl=cvl("+rdi") then
+				regfound3=KREG_RDI
+			elseif *schptrl=cvl("+rsp") then
+				regfound3=KREG_RIP ''rsp just a trick
+			elseif *schptrl=cvl("+rip") then
+				regfound3=KREG_RIP
+			else
+				bptr=schptrb
+				bptr+=1
+				schptrs=cast(short ptr,bptr)
+				if *schptrs=cvshort("r8") then
+					regfound3=KREG_R8
+				elseif *schptrs=cvshort("r9") then
+					regfound3=KREG_R9
 				end if
-			End If
+			end if
 		End If
+		'End If
 
 	else ''lower case
 		schptrb-=1 ''searching including space before operand
@@ -1331,52 +1353,50 @@ private sub reg_freeable(byref lineasm as string)
 					end if
 				end if
 
-				if instruc=KLEA or instruc=KMOV then ''lea/mov can have 3 operands even 2 identical
-					search(asc("+"))
-					if ichar <> -1 then
-						schptrb+=ichar
-						schptrl=cast(long ptr,schptrb)
-						if *schptrl=cvl("+rbp") then
-							regfound3=KREG_RIP ''rbp just a trick
-						elseif *schptrl=cvl("+r11") then
-							regfound3=KREG_R11
-						elseif *schptrl=cvl("+r10") then
-							regfound3=KREG_R10
-						elseif *schptrl=cvl("+rax") then
-							regfound3=KREG_RAX
-						elseif *schptrl=cvl("+r12") then
-							regfound3=KREG_R12
-						elseif *schptrl=cvl("+r13") then
-							regfound3=KREG_R13
-						elseif *schptrl=cvl("+r14") then
-							regfound3=KREG_R14
-						elseif *schptrl=cvl("+r15") then
-							regfound3=KREG_R15
-						elseif *schptrl=cvl("+rbx") then
-							regfound3=KREG_RBX
-						elseif *schptrl=cvl("+rcx") then
-							regfound3=KREG_RCX
-						elseif *schptrl=cvl("+rdx") then
-							regfound3=KREG_RDX
-						elseif *schptrl=cvl("+rsi") then
-							regfound3=KREG_RSI
-						elseif *schptrl=cvl("+rdi") then
-							regfound3=KREG_RDI
-						elseif *schptrl=cvl("+rsp") then
-							regfound3=KREG_RIP ''rsp just a trick
-						elseif *schptrl=cvl("+rip") then
-							regfound3=KREG_RIP
-						else
-							bptr=schptrb
-							bptr+=1
-							schptrs=cast(short ptr,bptr)
-							if *schptrs=cvshort("r8") then
-								regfound3=KREG_R8
-							elseif *schptrs=cvshort("r9") then
-								regfound3=KREG_R9
-							end if
+				search(asc("+"))
+				if ichar <> -1 then
+					schptrb+=ichar
+					schptrl=cast(long ptr,schptrb)
+					if *schptrl=cvl("+rbp") then
+						regfound3=KREG_RIP ''rbp just a trick
+					elseif *schptrl=cvl("+r11") then
+						regfound3=KREG_R11
+					elseif *schptrl=cvl("+r10") then
+						regfound3=KREG_R10
+					elseif *schptrl=cvl("+rax") then
+						regfound3=KREG_RAX
+					elseif *schptrl=cvl("+r12") then
+						regfound3=KREG_R12
+					elseif *schptrl=cvl("+r13") then
+						regfound3=KREG_R13
+					elseif *schptrl=cvl("+r14") then
+						regfound3=KREG_R14
+					elseif *schptrl=cvl("+r15") then
+						regfound3=KREG_R15
+					elseif *schptrl=cvl("+rbx") then
+						regfound3=KREG_RBX
+					elseif *schptrl=cvl("+rcx") then
+						regfound3=KREG_RCX
+					elseif *schptrl=cvl("+rdx") then
+						regfound3=KREG_RDX
+					elseif *schptrl=cvl("+rsi") then
+						regfound3=KREG_RSI
+					elseif *schptrl=cvl("+rdi") then
+						regfound3=KREG_RDI
+					elseif *schptrl=cvl("+rsp") then
+						regfound3=KREG_RIP ''rsp just a trick
+					elseif *schptrl=cvl("+rip") then
+						regfound3=KREG_RIP
+					else
+						bptr=schptrb
+						bptr+=1
+						schptrs=cast(short ptr,bptr)
+						if *schptrs=cvshort("r8") then
+							regfound3=KREG_R8
+						elseif *schptrs=cvshort("r9") then
+							regfound3=KREG_R9
 						end if
-					End If
+					end if
 				End If
 			End If
 				'===================
@@ -1461,32 +1481,25 @@ private sub reg_freeable(byref lineasm as string)
 	if regfound11<>-1 then
 		reghandle(regfound11)=KREGFREE
 	else
-		if instruc=KCMP then
-			''already inuse but not to be used later except one case (at least) when null-pointer checking
-			ctx.jmpreg=regfound12 ''see their defines
-			ctx.jmpvreg=reghandle(regfound12)
-			ctx.jmppass=2
-			reghandle(regfound12)=KREGFREE
-		elseif instruc=KDIV then
-			reghandle(regfound12)=KREGFREE
-		elseif instruc=KPUSH then
-			if regfound12<>-1 then
+		select case as const instruc
+			case KCMP
+				''already inuse but not to be used later except one case (at least) when null-pointer checking
+				ctx.jmpreg=regfound12 ''see their defines
+				ctx.jmpvreg=reghandle(regfound12)
+				ctx.jmppass=2
 				reghandle(regfound12)=KREGFREE
-			end if
-		elseif instruc=KCALL then
-			if regfound11<>-1 then
-				reghandle(regfound11)=KREGFREE ''call [reg]
-			end if
-			if regfound12<>-1 then
-				reghandle(regfound12)=KREGFREE ''call reg
-			end if
-		elseif regfound12=regfound22 then
-			if regfound12<>-1 then
-				if instruc<>KADD then 'in multiplication optim ("add "+op1+", "+op1)
+			case KDIV,KPUSH,KCALL,KJMP
+				'' no register for push/call/jmp with an immediate or a memory operand
+				if regfound12<>-1 then
 					reghandle(regfound12)=KREGFREE
 				end if
-			end if
-		End If
+			case else
+				if regfound12=regfound22 andalso regfound12<>-1 then
+					if instruc<>KADD then 'in multiplication optim ("add "+op1+", "+op1)
+						reghandle(regfound12)=KREGFREE
+					end if
+				end if
+		end select
 	End If
 
 	if regfound21<>-1 then
@@ -1507,12 +1520,10 @@ private sub reg_freeable(byref lineasm as string)
 end sub
 ''============== end of optim ====================================================
 private function pw2(byval num as integer)as integer ''return the first power of 2 greater than a number ex 24 -->32
-	dim as double a=log(num)/log(2)
-	if frac(a)=0 then
-		return 2^a
-	else
-		return 2^(int(a)+1)
-	end if
+	if num<=1 then return 1
+	dim as ulongint v=num-1
+	v or= v shr 1 : v or= v shr 2 : v or= v shr 4 : v or= v shr 8 : v or= v shr 16 : v or= v shr 32
+	return v+1
 end function
 
 private sub asm_section(byref section as string)
@@ -1616,15 +1627,17 @@ private function hfloattohex_asm64(byval value as double,byval dtype as Integer,
 	dim as single singlevalue = value
 
 	if( typeGet( dtype ) = FB_DATATYPE_DOUBLE ) then
-		rawbytes="0x"+hex( *cptr( ulongint ptr, @value ), 16 )+" # DBL="+str(value)
+		rawbytes="0x"+hex( *cptr( ulongint ptr, @value ), 16 )
 		if full then
+			asm_info("DBL="+str(value))
 			return ".quad " + rawbytes
 		else
 			return rawbytes
 		end if
 	else
-		rawbytes="0x"+Hex( cuint( *cptr( ulong ptr, @singlevalue ) ), 8 )+" # SNG="+str(value)
+		rawbytes="0x"+Hex( cuint( *cptr( ulong ptr, @singlevalue ) ), 8 )
 		if full then
+			asm_info("SNG="+str(value))
 			return ".long " + rawbytes
 		else
 			return rawbytes
@@ -1693,7 +1706,8 @@ private sub dbg_emitstab()
 
 	for istab as integer = 0 to ctxdbg.stabnb
 		stab.full=dbgstab(istab).stab
-		asm_code(".quad 0x"+hex(dbgstab(istab).stab)+" # "+str(stab.cod)+" "+str(stab.desc)+" "+str(stab.offst))
+		asm_info("stabs="+str(stab.cod)+" "+str(stab.desc)+" "+str(stab.offst))
+		asm_code(".quad 0x"+hex(dbgstab(istab).stab))
 		asm_code(".quad "+dbgstab(istab).value)
 	next
 end sub
@@ -2529,7 +2543,7 @@ private sub memfill(byval bytestofill as Integer,byref dst as string,byval dtyp 
 	dim as uinteger nbbytes=CUnsg(bytestofill),nooptim
 	dim as string lname,regdst
 	dim as integer nb8,rdst
-	dim as ulongint fill2, fill4
+	dim as ulongint fill2, fill4, fill8
 
 	if instr("rcx rdx rbx rdi rsi r8 r9 r10 r11 r12 r13 r14 r15",dst) then
 		regdst=dst
@@ -2539,9 +2553,8 @@ private sub memfill(byval bytestofill as Integer,byref dst as string,byval dtyp 
 		if dtyp=KUSE_LEA then
 			asm_code("lea "+regdst+", "+dst)
 		else
-			asm_code("mov "+regdst+", "+dst) ''always mov ???
+			asm_code("mov "+regdst+", "+dst)
 		end if
-		reghandle(rdst)=KREGFREE ''can be reset here as limited use
 	end if
 
 	if nbbytes<>1 and nbbytes<>2 and nbbytes<>4 and nbbytes<>8 then
@@ -2554,88 +2567,147 @@ private sub memfill(byval bytestofill as Integer,byref dst as string,byval dtyp 
 		fillchar = fillchar and 255
 		fill2 = fillchar or (fillchar shl 8)
 		fill4 = fill2 or (fill2 shl 16)
+		fill8 = fill4 or (fill4 shl 32)
 	end if
 
-	if nbbytes>7 then  ''clear by 8 bytes step
-		nb8=nbbytes\8
-		if nb8>7 then ''more than 7 times 64+
+	if nbbytes>15 then
+		if nbbytes<=128 then
+			''SSE
+			dim as integer nb16 = nbbytes \ 16,nbbsav=nbbytes
+
+			if fill8=0 then
+				asm_code("pxor xmm0, xmm0",KNOALL)
+			Else
+				dim as integer tempreg = reg_findfree(999997)
+				asm_code("mov "+*regstrq(tempreg)+", "+Str(fill8))
+				asm_code("movq xmm0, "+*regstrq(tempreg))
+				reghandle(tempreg) = KREGFREE
+			end if
+			asm_code("punpcklqdq xmm0, xmm0") '' duplicate lower 64 bits to upper 64 bits
+
+			for inb16 as integer = 0 To nb16 - 1
+				'' movdqu = Move Double Quadword Unaligned
+				asm_code("movdqu XMMWORD PTR "+Str(inb16*16)+"["+regdst+"], xmm0", KNOOPTIM)
+			next
+			nbbytes -= (nb16 * 16)
+			if nbbytes <> 0 then
+				asm_code("movdqu XMMWORD PTR "+Str(nbbsav-16)+"["+regdst+"], xmm0", KNOOPTIM)
+			end if
+			exit sub
+		elseif nbbytes<=2048 then
+			'' rep stosq
+			dim as integer flagrdi,flagrcx
+			nb8=nbbytes\8
+			if reghandle(KREG_RCX)<>KREGFREE then
+				flagrcx=1
+				asm_code("push rcx",KNOALL)
+			End If
+			if regdst<>*regstrq(KREG_RDI) then
+				if reghandle(KREG_RDI)<>KREGFREE then
+					flagrdi=1
+					asm_code("push rdi",KNOALL)
+				end if
+				asm_code("mov rdi, "+regdst, KNOOPTIM)
+			end if
+			asm_code("mov rcx, "+str(nb8), KNOALL)
+			asm_code("mov rax, "+Str(fill8))
+			asm_code("rep stosq")
+			if flagrdi=1 then
+				asm_code("pop rdi")
+			end if
+			if flagrcx=1 then
+				asm_code("pop rcx")
+			end if
+			nbbytes-=nb8*8
+			if nbbytes<>0 then
+				asm_code("add "+regdst+", "+str(nb8*8))
+			else
+				exit sub
+			end if
+		else
+			''memset
 			dim as integer tempreg,vreg
 			''to avoid the use of rcx/rdi,rdx/rsi and r8/rdx like free registers
 			reg_allowed(false)
 			if ctx.systemv then
-				''if rdi, rsi or rdx are used moved to another register
-				if reghandle(KREG_RDI)<>KREGFREE and reghandle(KREG_RDI)<>KREGLOCK then
-					vreg=reghandle(KREG_RDI)
-					tempreg=reg_findfree(vreg)
-					reghandle(KREG_RDI)=KREGFREE
-					asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDI))
+				''if rdi, rsi or rdx are used moved to another register (see below rcx case)
+				if regdst<>*regstrq(KREG_RDI) then
+					if reghandle(KREG_RDI)<>KREGLOCK then
+						vreg=reghandle(KREG_RDI)
+						tempreg=reg_findfree(vreg)
+						reghandle(KREG_RDI)=KREGLOCK
+						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDI))
+					end if
+					asm_code("mov rdi, "+regdst)
 				end if
 
-				if reghandle(KREG_RSI)<>KREGFREE and reghandle(KREG_RSI)<>KREGLOCK then
+				if reghandle(KREG_RSI) >=0 then
 					vreg=reghandle(KREG_RSI)
 					tempreg=reg_findfree(vreg)
-					reghandle(KREG_RSI)=KREGFREE
+					reghandle(KREG_RSI)=KREGLOCK
 					asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RSI))
 				end if
+				asm_code("mov rsi, "+Str(fillchar),KNOALL)
 
-				if reghandle(KREG_RDX)<>KREGFREE and reghandle(KREG_RDX)<>KREGLOCK then
+				if reghandle(KREG_RDX) >=0 then
 					vreg=reghandle(KREG_RDX)
 					tempreg=reg_findfree(vreg)
-					reghandle(KREG_RDX)=KREGFREE
+					reghandle(KREG_RDX)=KREGLOCK
 					asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDX))
 				end if
-
-				asm_code("mov rdi, "+regdst)
-				asm_code("mov rsi, "+Str(fillchar),KNOALL)
 				asm_code("mov rdx, "+Str(nbbytes),KNOALL)
+
 			else
 				''if rcx, rdx or r8 are used moved to another register
-				if reghandle(KREG_RCX)<>KREGFREE and reghandle(KREG_RCX)<>KREGLOCK then
-					vreg=reghandle(KREG_RCX)
-					tempreg=reg_findfree(vreg)
-					reghandle(KREG_RCX)=KREGFREE
-					asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RCX))
+				if regdst<>*regstrq(KREG_RCX) then
+					''rcx not the destination
+					if reghandle(KREG_RCX)<>KREGLOCK then
+						''rcx is not free (regallowed forces locked) so moved to another register
+						vreg=reghandle(KREG_RCX)
+						tempreg=reg_findfree(vreg)
+						reghandle(KREG_RCX)=KREGLOCK
+						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RCX))
+					end if
+					asm_code("mov rcx, "+regdst)
 				end if
 
-				if reghandle(KREG_RDX)<>KREGFREE and reghandle(KREG_RDX)<>KREGLOCK then
+				if reghandle(KREG_RDX)>=0 then
+					''not KREGFREE neither KREGLOCK, vreg from 0 up to NN
+					''even if locked by regallowed(false) could be freed just above if mov rcx, rdx
 					vreg=reghandle(KREG_RDX)
 					tempreg=reg_findfree(vreg)
-					reghandle(KREG_RDX)=KREGFREE
+					reghandle(KREG_RDX)=KREGLOCK
 					asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDX))
 				end if
+				asm_code("mov rdx, "+Str(fillchar),KNOALL)
 
-				if reghandle(KREG_R8)<>KREGFREE and reghandle(KREG_R8)<>KREGLOCK then
+				if reghandle(KREG_R8)>=0 then
 					vreg=reghandle(KREG_R8)
 					tempreg=reg_findfree(vreg)
-					reghandle(KREG_R8)=KREGFREE
+					reghandle(KREG_R8)=KREGLOCK
 					asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_R8))
 				end if
-
-				asm_code("mov rcx, "+regdst)
-				asm_code("mov rdx, "+Str(fillchar),KNOALL)
 				asm_code("mov r8, "+Str(nbbytes),KNOALL)
-
 			end if
+
 			asm_code("call memset")
 
 			reg_allowed(true)
 			exit sub
 
+		End If
+	End If
+	if nbbytes > 7 then
+		''clear 8 bytes
+		if fill8=0 then
+			asm_code("mov QWORD PTR ["+regdst+"], 0", nooptim)
 		else
-			if( fill4 = 0 ) then
-				for inb8 as integer = 0 To nb8-1
-					asm_code("mov QWORD PTR "+Str(inb8*8)+"["+regdst+"], 0",nooptim)
-				next
-			else
-				for inb8 as integer = 0 To nb8-1
-					asm_code("mov DWORD PTR "+Str(inb8*8)+"["+regdst+"], "+Str(fill4),nooptim)
-					asm_code("mov DWORD PTR "+Str(inb8*8+4)+"["+regdst+"], "+Str(fill4),nooptim)
-				next
-			end if
-			nbbytes-=nb8*8
-			if nbbytes<>0 then
-				asm_code("add "+regdst+", "+str(nb8*8))
-			end if
+			asm_code("mov rax, "+Str(fill8))
+			asm_code("mov QWORD PTR ["+regdst+"], rax", nooptim)
+		end if
+		nbbytes -= 8
+		if nbbytes<>0 then
+			asm_code("add "+regdst+", 8", nooptim)
 		end if
 	end if
 	if nbbytes>3 then
@@ -2662,6 +2734,7 @@ private sub memfill(byval bytestofill as Integer,byref dst as string,byval dtyp 
 		 ''clear 1 byte
 		asm_code("mov BYTE PTR ["+regdst+"], "+Str(fillchar))
 	end if
+
 end sub
 ''=============================================
 '' MEMCOPY size should be known at compile time
@@ -2700,35 +2773,150 @@ private sub memcopy(byval bytestocopy as Integer,byref src as string, byref dst 
 		end if
 	end if
 
-	nb8=nbbytes\8
+	if nbbytes >15 then
+		if nbbytes<=128 then
+			''SSE
+			dim as integer nb16 = nbbytes \ 16,nbbsav=nbbytes
 
-	''copy by 8 bytes step
-	if nb8>7 then ''greater than 7 times * 8 bytes
-		rnbb=reg_findfree(999996)
-		regnbb=*regstrq(rnbb)
-		reghandle(rnbb)=KREGFREE:asm_info("hidden freeing register="+*regstrq(rnbb))
-		asm_code("mov "+regnbb+", "+Str(nb8))
+			for inb16 as integer = 0 To nb16 - 1
+				'' movdqu = Move Double Quadword Unaligned
+				asm_code("movdqu xmm0, "+Str(inb16*16)+"["+regsrc+"]", KNOOPTIM)
+				asm_code("movdqu XMMWORD PTR "+Str(inb16*16)+"["+regdst+"], xmm0", KNOOPTIM)
+			next
+			nbbytes -= (nb16 * 16)
+			if nbbytes <> 0 then
+				asm_code("movdqu xmm0, "+Str(nbbsav-16)+"["+regsrc+"]", KNOOPTIM)
+				asm_code("movdqu XMMWORD PTR "+Str(nbbsav-16)+"["+regdst+"], xmm0", KNOOPTIM)
+			end if
+			exit sub
+		elseif nbbytes<=2048 then
+				'' rep movsq rcx count/ rsi src / rdi dst
+				dim as integer flagrcx,flagrsi,flagrdi
+				nb8=nbbytes\8
+				if reghandle(KREG_RCX)<>KREGFREE then
+					flagrcx=1
+					asm_code("push rcx",KNOALL)
+				End If
+				if regdst<>*regstrq(KREG_RDI) then
+					if reghandle(KREG_RDI)<>KREGFREE then
+						flagrdi=1
+						asm_code("push rdi",KNOALL)
+					end if
+					asm_code("mov rdi, "+regdst, KNOOPTIM)
+				end if
+				if regsrc<>*regstrq(KREG_RSI) then
+					if reghandle(KREG_RSI)<>KREGFREE then
+						flagrsi=1
+						asm_code("push rsi",KNOALL)
+					end if
+					asm_code("mov rsi, "+regsrc, KNOOPTIM)
+				end if
+				asm_code("mov rcx, "+str(nb8), KNOALL)
+				asm_code("rep movsq")
+				if flagrsi=1 then
+					asm_code("pop rsi")
+				end if
+				if flagrdi=1 then
+					asm_code("pop rdi")
+				end if
+				if flagrcx=1 then
+					asm_code("pop rcx")
+				end if
+				nbbytes-=nb8*8
+				if nbbytes<>0 then
+					asm_code("add "+regdst+", "+str(nb8*8))
+					asm_code("add "+regsrc+", "+str(nb8*8))
+				else
+					exit sub
+				end if
+		else
+			''memcopy
+			dim as integer tempreg,vreg
+			''to avoid the use of rcx/rdi,rdx/rsi and r8/rdx like free registers
+			reg_allowed(false)
+			if ctx.systemv then
+				''if rdi, rsi or rdx are used moved to another register (see below rcx case)
+				if regdst<>*regstrq(KREG_RDI) then
+					if reghandle(KREG_RDI)<>KREGLOCK then
+						vreg=reghandle(KREG_RDI)
+						tempreg=reg_findfree(vreg)
+						reghandle(KREG_RDI)=KREGLOCK
+						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDI))
+					end if
+					asm_code("mov rdi, "+regdst)
+				end if
 
-		lname=*symbUniqueLabel( )
-		asm_code(lname+":")
-		asm_code("mov rax, ["+regsrc+"]")
-		asm_code("mov ["+regdst+"], rax")
-		asm_code("add "+regsrc+", 8")
-		asm_code("add "+regdst+", 8")
-		asm_code("dec "+regnbb)
-		asm_code("jnz "+lname)
-		nbbytes-=nb8*8
-	elseif nb8>0 then ''lesser than 8 times
-		for inb8 as integer = 0 To nb8-1
-			asm_code("mov rax, "+Str(inb8*8)+"["+regsrc+"]")
-			asm_code("mov "+Str(inb8*8)+"["+regdst+"], rax")
-		next
-		nbbytes-=nb8*8
-		if nbbytes<>0 then ''otherwise not usefull
-			asm_code("add "+regsrc+", "+Str(nb8*8))
-			asm_code("add "+regdst+", "+Str(nb8*8))
+				if regsrc<>*regstrq(KREG_RSI) then
+					if reghandle(KREG_RSI) >=0 then
+						vreg=reghandle(KREG_RSI)
+						tempreg=reg_findfree(vreg)
+						reghandle(KREG_RSI)=KREGLOCK
+						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RSI))
+					end if
+					asm_code("mov rsi, "+regsrc)
+				end if
+
+				if reghandle(KREG_RDX)>=0 then
+					vreg=reghandle(KREG_RDX)
+					tempreg=reg_findfree(vreg)
+					reghandle(KREG_RDX)=KREGLOCK
+					asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDX))
+				end if
+				asm_code("mov rdx, "+Str(nbbytes),KNOALL)
+
+			else
+				''if rcx, rdx or r8 are used moved to another register
+				if regdst<>*regstrq(KREG_RCX) then
+					''rcx not the destination
+					if reghandle(KREG_RCX)<>KREGLOCK then
+						''rcx is not free (regallowed forces locked) so moved to another register
+						vreg=reghandle(KREG_RCX)
+						tempreg=reg_findfree(vreg)
+						reghandle(KREG_RCX)=KREGLOCK
+						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RCX))
+					end if
+					asm_code("mov rcx, "+regdst)
+				end if
+
+				if regsrc<>*regstrq(KREG_RDX) then
+					if reghandle(KREG_RDX)>=0 then
+						''not KREGFREE neither KREGLOCK, vreg from 0 up to NN
+						''even if locked by regallowed(false) could be freed just above if mov rcx, rdx
+						vreg=reghandle(KREG_RDX)
+						tempreg=reg_findfree(vreg)
+						reghandle(KREG_RDX)=KREGLOCK
+						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDX))
+					end if
+					asm_code("mov rdx, "+regsrc)
+				end if
+
+				if reghandle(KREG_R8)>=0 then
+					vreg=reghandle(KREG_R8)
+					tempreg=reg_findfree(vreg)
+					reghandle(KREG_R8)=KREGLOCK
+					asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_R8))
+				end if
+				asm_code("mov r8, "+Str(nbbytes),KNOALL)
+			end if
+
+			asm_code("call memcpy")
+
+			reg_allowed(true)
+			exit sub
 		end if
 	end if
+
+	if nbbytes>7 then
+		''when bytes follow, regsrc/regdst are used again so no optimization 7/4 (lea + [reg])
+		dim as integer optnext = iif(nbbytes>8, KNOOPTIM, KDOALL)
+		asm_code("mov rax, ["+regsrc+"]", optnext)
+		asm_code("mov ["+regdst+"], rax", optnext)
+		nbbytes-=8
+		if nbbytes<>0 then ''otherwise not usefull
+			asm_code("add "+regsrc+", 8",KNOOPTIM)
+			asm_code("add "+regdst+", 8",KNOOPTIM)
+		end if
+	End If
 
 	if nbbytes>3 then
 		''copy 7/6/5/4 bytes
@@ -2761,9 +2949,6 @@ private sub memcopy(byval bytestocopy as Integer,byref src as string, byref dst 
 		asm_code("mov al, BYTE PTR ["+regsrc+"]")
 		asm_code("mov BYTE PTR ["+regdst+"], al")
 	end if
-
-	if regsrc<>src then reghandle(rsrc)=KREGFREE :asm_info("hidden freeing register="+*regstrq(rsrc))''free registers
-	if regdst<>dst then reghandle(rdst)=KREGFREE :asm_info("hidden freeing register="+*regstrq(rdst))
 
 end sub
 
@@ -2968,9 +3153,9 @@ private sub hemitvariable( byval sym as FBSYMBOL ptr )
 						asm_info("Natalign= changed for 4")
 						align=4 ''alignment at least 4"
 					end if
-					ctx.stk=(length+ctx.stk+align-1) And (Not(align-1))
+					ctx.stk = (length + ctx.stk + align + 7) and (not 7ll)
 				else
-					ctx.stk=(length+ctx.stk+lgt-1) And (Not(lgt-1))
+					ctx.stk = (length + ctx.stk + lgt+ 7) and (not 7ll)
 				end if
 				asm_info("stk1="+Str(ctx.stk))
 				sym->ofs=-ctx.stk
@@ -2982,7 +3167,7 @@ private sub hemitvariable( byval sym as FBSYMBOL ptr )
 		'' Globals without initializer are zeroed in FB
 		ctx.section = SECTION_FOOT
 		asm_section(".bss")
-		dim as integer size,align,nbelements
+		dim as integer align2,nbelements
 
 		nbelements=1
 		for i as integer = symbGetArrayDimensions( sym ) - 1 to 0 step -1
@@ -2991,26 +3176,26 @@ private sub hemitvariable( byval sym as FBSYMBOL ptr )
 		length=sym->lgt*nbelements
 		 ''todo use symbisarray
 		if (symbgettype(sym) = FB_DATATYPE_STRUCT) then
-			align=sym->subtype->udt.natalign
+			align2=sym->subtype->udt.natalign
 			asm_info(*symbGetMangledName(sym))
 		else
-			align=sym->lgt
+			align2=sym->lgt
 		end if
-		asm_info("var total size="+Str(length)+"align="+str(align))
-		align=pw2(align) ''must be a power of 2
-		if align>8 then align=8
+		align2=pw2(align2) ''must be a power of 2
+		if align2>8 then align2=8
 		'if symbIsPublic( sym ) then
 		'    asm_info("Not for variable report please : .globl "+*symbGetMangledName( sym ))
 		'end if
+		asm_info("var total size="+Str(length)+" align="+str(align2))
 		if (symbIsCommon(sym)) or ( symbIsPublic( sym ) ) then
-			asm_code(".comm "+*symbGetMangledName( sym )+","+Str(length)+","+Str(align))
+			asm_code(".comm "+*symbGetMangledName( sym )+","+Str(length)+","+Str(align2))
 		else
 			if ctx.systemv then
 				''lcomm without aligment in linux
 				asm_code(".local "+*symbGetMangledName( sym ))
-				asm_code(".comm "+*symbGetMangledName( sym )+","+Str(length)+","+Str(align))
+				asm_code(".comm "+*symbGetMangledName( sym )+","+Str(length)+","+Str(align2))
 			else
-				asm_code(".lcomm "+*symbGetMangledName( sym )+","+Str(length)+","+Str(align))
+				asm_code(".lcomm "+*symbGetMangledName( sym )+","+Str(length)+","+Str(align2))
 			end if
 		end if
 		asm_info(">>"+typedumpToStr(symbGetType( sym ),sym->subtype) )
@@ -3347,7 +3532,7 @@ private sub _emitend( )
 	end if
 
 	'' ELF objects: the stack is not executable (without the note ld warns and makes the stack executable)
-	if ctx.systemv andalso ctx.target<>FB_COMPTARGET_DARWIN then
+	if ctx.systemv=true andalso ctx.target<>FB_COMPTARGET_DARWIN then
 		asm_section(".note.GNU-stack,"""",@progbits")
 	end if
 
@@ -3531,7 +3716,7 @@ private function param_analyze(byval dtype as FB_DATATYPE,byval struc as FBSYMBO
 		end if
 	end if
 end function
-private sub reg_fillm(byval ofs as integer,listreg() as integer,byval lgt as integer,byval prev as integer=0,byval offst as integer=0)
+private sub reg_fillm(byval ofs as integer,byval lgt as integer,byval prev as integer=0,byval offst as integer=0)
 	select case as const lgt-offst
 		case 1
 			asm_code("mov "+Str(ofs+offst)+"[rbp], "+*regstrb(listreg(ctx.arginteg-prev)))
@@ -3561,7 +3746,7 @@ private sub reg_fillm(byval ofs as integer,listreg() as integer,byval lgt as int
 			asm_code("mov "+Str(ofs+offst)+"[rbp], "+*regstrq(listreg(ctx.arginteg-prev)))
 	end select
 end sub
-private sub reg_fillr(byval lgt as integer,byref src as string,byval cptint as integer,listreg() as integer,byval reg2 as integer)
+private sub reg_fillr(byval lgt as integer,byref src as string,byval cptint as integer,byval reg2 as integer)
 
 	dim as const zstring ptr regsrc
 	dim as string regdst=*regstrq(listreg(cptint))
@@ -3662,7 +3847,7 @@ private sub _procallocarg( byval proc as FBSYMBOL ptr, byval sym as FBSYMBOL ptr
 
 		if typeisptr(dtype)=false and symbisvaliststructarray( dtype,subtype)then
 			asm_info("Canceling byval and forcing byref for CVA_GCC")
-			sym->attrib xor = FB_SYMBATTRIB_PARAMVARBYVAL
+			sym->attrib = sym->attrib and (not FB_SYMBATTRIB_PARAMVARBYVAL)
 			sym->attrib or  = FB_SYMBATTRIB_PARAMVARBYREF
 			'sym->typ or = 32 ''pointer
 		end if
@@ -3694,7 +3879,7 @@ private sub _procallocarg( byval proc as FBSYMBOL ptr, byval sym as FBSYMBOL ptr
 					''''''end if
 					asm_info("ctx.ofs="+Str(ctx.ofs))
 					sym->ofs=ctx.ofs
-					ctx.ofs+=sym->lgt
+					ctx.ofs += (sym->lgt + 7) and (not 7ll)
 					asm_info("Linux stack ctx.ofs="+Str(ctx.ofs))
 				'elseif paramtype=KPARAMSK then
 				' not sure is this case can happen ?
@@ -3705,18 +3890,17 @@ private sub _procallocarg( byval proc as FBSYMBOL ptr, byval sym as FBSYMBOL ptr
 					asm_info("Copying byval parameter directly from register")
 					lgt = symbGetSizeOf( sym )
 					asm_info("stk="+Str(ctx.stk))
-					ctx.stk=(lgt+ctx.stk+lgt-1) And (Not(lgt-1))
-					'ctx.stk+=8-(ctx.stk mod 8)
+					ctx.stk = (ctx.stk + lgt + 7) and (not 7ll)
 					asm_info("stk91="+Str(ctx.stk))
 					sym->ofs=-ctx.stk
 					select case as const paramtype
 						case KPARAMR1
-							reg_fillm(sym->ofs,listreg(),lgt)
+							reg_fillm(sym->ofs,lgt)
 						case KPARAMRR
-							reg_fillm(sym->ofs,listreg(),8,1)
-							reg_fillm(sym->ofs,listreg(),lgt,0,8)
+							reg_fillm(sym->ofs,8,1)
+							reg_fillm(sym->ofs,lgt,0,8)
 						case KPARAMRX
-						   reg_fillm(sym->ofs,listreg(),8)
+						   reg_fillm(sym->ofs,8)
 							if lgt<13 then
 								asm_code("movd "+Str(sym->ofs+8)+"[rbp], xmm"+str(ctx.argfloat-1))
 							else
@@ -3728,7 +3912,7 @@ private sub _procallocarg( byval proc as FBSYMBOL ptr, byval sym as FBSYMBOL ptr
 							else
 								asm_code("movq "+Str(sym->ofs)+"[rbp], xmm"+str(ctx.argfloat-1))
 							end if
-							reg_fillm(sym->ofs,listreg(),lgt,,8)
+							reg_fillm(sym->ofs,lgt,,8)
 						case KPARAMX1
 							if lgt=4 then
 								asm_code("movd "+Str(sym->ofs)+"[rbp], xmm"+str(ctx.argfloat-1))
@@ -3752,8 +3936,7 @@ private sub _procallocarg( byval proc as FBSYMBOL ptr, byval sym as FBSYMBOL ptr
 					if ctx.argfloat<=8 then
 						''otherwise already in memory
 						asm_info("stk="+Str(ctx.stk))
-						ctx.stk=(lgt+ctx.stk+lgt-1) And (Not(lgt-1))
-						'ctx.stk+=8-(ctx.stk mod 8)
+						ctx.stk = (ctx.stk + lgt + 7) and (not 7ll)
 						asm_info("stk93="+Str(ctx.stk))
 						sym->ofs=-ctx.stk
 						if lgt=4 then
@@ -3770,8 +3953,7 @@ private sub _procallocarg( byval proc as FBSYMBOL ptr, byval sym as FBSYMBOL ptr
 					ctx.arginteg+=1
 					if ctx.arginteg<=6 then
 						asm_info("stk="+Str(ctx.stk))
-						ctx.stk=(lgt+ctx.stk+lgt-1) And (Not(lgt-1))
-						'ctx.stk+=8-(ctx.stk mod 8)
+						ctx.stk = (ctx.stk + lgt + 7) and (not 7ll)
 						asm_info("stk94="+Str(ctx.stk))
 						sym->ofs=-ctx.stk
 						select case as const lgt
@@ -3797,8 +3979,7 @@ private sub _procallocarg( byval proc as FBSYMBOL ptr, byval sym as FBSYMBOL ptr
 			lgt=8
 			if ctx.arginteg<=6 then
 				asm_info("stk="+Str(ctx.stk))
-				ctx.stk=(lgt+ctx.stk+lgt-1) And (Not(lgt-1))
-				'ctx.stk+=8-(ctx.stk mod 8)
+				ctx.stk = (ctx.stk + lgt + 7) and (not 7ll)
 				asm_info("stk95="+Str(ctx.stk))
 				sym->ofs=-ctx.stk
 				asm_code("mov QWORD PTR "+Str(sym->ofs)+"[rbp], "+*regstrq(listreg(ctx.arginteg)))
@@ -3956,7 +4137,7 @@ private sub _emitlabel( byval label as FBSYMBOL ptr )
 	end if
 
 	if label->lbl.gosub then
-		asm_code("sub rsp, 88 #stack for gosub") ''8 parameters max and need to be 16byte aligned
+		asm_code("sub rsp, "+Str(KGOSUBSTK)+" #stack for gosub") ''8 parameters max and need to be 16byte aligned
 	end if
 end sub
 private sub prepare_idx(byval v1 as IRVREG ptr, byref op1 as string, byref op3 as string)
@@ -4058,7 +4239,7 @@ private sub prepare_idx(byval v1 as IRVREG ptr, byref op1 as string, byref op3 a
 			if symbIsStatic(v1->vidx->sym) Or symbisshared(v1->vidx->sym) then
 				asm_code("add "+regtempo+", "+*symbGetMangledName(v1->vidx->sym)+"[rip+"+Str(v1->vidx->ofs)+"]")
 			else
-				asm_code("add "+regtempo+","+Str(v1->vidx->ofs)+"[rbp]")
+				asm_code("add "+regtempo+", "+Str(v1->vidx->ofs)+"[rbp]")
 			end if
 			op1="["+regtempo+"]"
 			return
@@ -4412,29 +4593,35 @@ private sub bop_float( _
 
 end sub
 ''multiplication optimized
-sub optim_mult(byref op1 as string,byref op2 as string)
+private sub optim_mult(byref op1 as string,byref op2 as string,byval valitg as integer,byval imm as integer)
 	''0,1,2,4,8,16, etc are already optimized by storing 0, doing nothing or using shl
-	select case op2
-		Case "-1"
-			asm_code("neg "+op1)
-		Case "-2"
-			asm_code("neg "+op1)
-			asm_code("shl "+op1+", 1")
-		case "3"
-			asm_code("lea "+op1+", ["+op1+"+"+op1+"*2]")
-		case "5"
-			asm_code("lea "+op1+", ["+op1+"+"+op1+"*4]")
-		case "6"
-			asm_code("lea "+op1+", ["+op1+"+"+op1+"*2]")
-			asm_code("add "+op1+", "+op1)
-		case "9"
-			asm_code("lea "+op1+", ["+op1+"+"+op1+"*8]")
-		case "10"
-			asm_code("lea "+op1+", ["+op1+"+"+op1+"*4]")
-			asm_code("add "+op1+", "+op1)
-		case else
-			asm_code("imul "+op1+", "+op2)
-	End Select
+	if imm=IR_VREGTYPE_IMM then
+		'' no AS CONST: fbc 1.05.0 (used to bootstrap) fails with 'Range too large'
+		'' when negative and positive cases are mixed
+		select case valitg
+			Case -1
+				asm_code("neg "+op1)
+			Case -2
+				asm_code("neg "+op1)
+				asm_code("shl "+op1+", 1")
+			case 3
+				asm_code("lea "+op1+", ["+op1+"+"+op1+"*2]")
+			case 5
+				asm_code("lea "+op1+", ["+op1+"+"+op1+"*4]")
+			case 6
+				asm_code("lea "+op1+", ["+op1+"+"+op1+"*2]")
+				asm_code("add "+op1+", "+op1)
+			case 9
+				asm_code("lea "+op1+", ["+op1+"+"+op1+"*8]")
+			case 10
+				asm_code("lea "+op1+", ["+op1+"+"+op1+"*4]")
+				asm_code("add "+op1+", "+op1)
+			case else
+				asm_code("imul "+op1+", "+op2)
+		End Select
+	else
+		asm_code("imul "+op1+", "+op2)
+	end if
 end sub
 private sub hloadoperandsandwritebop(byval op as integer,byval v1 as IRVREG ptr,byval v2 as IRVREG ptr,byval vr as IRVREG ptr,byval label as FBSYMBOL ptr =0,byval options as IR_EMITOPT)
 
@@ -4809,8 +4996,7 @@ private sub hloadoperandsandwritebop(byval op as integer,byval v1 as IRVREG ptr,
 			end if
 			if vr<>0 then restore_vrreg(vr,vrreg)
 		case AST_OP_MUL
-			'asm_code("imul "+op1+", "+op2)
-			optim_mult(op1,op2)
+			optim_mult(op1,op2,v2->value.i,v2->typ)
 			if op1prev<>"" then asm_code("mov "+op1prev+", "+op1)
 		case AST_OP_LE,AST_OP_LT,AST_OP_NE,AST_OP_GE,AST_OP_GT,AST_OP_EQ
 			if v1->dtype=FB_DATATYPE_UINT Or v1->dtype=FB_DATATYPE_ULONGINT Or _
@@ -4896,6 +5082,7 @@ private sub hloadoperandsandwritebop(byval op as integer,byval v1 as IRVREG ptr,
 					asm_code("shr "+op1+", "+op2)
 				end if
 			end if
+			''maybe missing if vr<>0 then restore_vrreg(vr,vrreg)
 
 		case AST_OP_MOD , AST_OP_INTDIV ''instructions use rax and rdx, to be checked carefully
 			if reghandle(KREG_RDX)<>KREGFREE then ''as rdx is used need to transfer its contain to another register
@@ -5532,8 +5719,9 @@ private sub _emitconvert( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 		exit sub
 	end if
 
-	reg_findfree(v1->reg)
-	regresult=reg_findreal(v1->reg)
+	''reg_findfree(v1->reg)
+	''regresult=reg_findreal(v1->reg)
+	regresult=reg_findfree(v1->reg)
 
 	if v1dtype=FB_DATATYPE_STRING then v1dtype=FB_DATATYPE_LONGINT
 	select case v1dtype
@@ -5785,7 +5973,7 @@ private sub _emitconvert( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 				reghandle(reg)=KREGFREE
 
 				asm_code("movabs "+regtempo+", -9223372036854775808")
-				asm_code("xor rax,"+regtempo)
+				asm_code("xor rax, "+regtempo)
 				asm_code(lname2+":")
 				asm_code("mov "+op1+", rax")
 
@@ -5801,23 +5989,34 @@ private sub _emitconvert( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 					asm_code("movsd xmm0, "+op2)
 				end if
 
-				hEmitRoundFloat(FB_DATATYPE_DOUBLE)
-
-				if v1dtype=FB_DATATYPE_LONGINT then
-					asm_code("mov "+op1+", rax")
-				elseif v1dtype=FB_DATATYPE_LONG Or v1dtype=FB_DATATYPE_ULONG then
-					asm_code("mov "+op1+", eax")
-				elseif v1dtype=FB_DATATYPE_SHORT Or v1dtype=FB_DATATYPE_USHORT then
-					asm_code("mov "+op1+", ax")
-				else
-					if v1dtype=FB_DATATYPE_BOOLEAN then
-						asm_info("Double to boolean, <>0 --> 1")
-						asm_code("cmp rax, 0")
-						asm_code("setne al",KNOFREE)
-						'asm_code("neg al")
+				if v1dtype=FB_DATATYPE_BOOLEAN then
+					dim as integer rcxpushed
+					if reghandle(KREG_RCX)<>KREGFREE then
+						asm_code("push rcx",KNOALL)
+						rcxpushed=1
+					end if
+					asm_code("pxor xmm1, xmm1")
+					asm_code("ucomisd xmm0, xmm1")
+					asm_info("double to boolean, <>0 --> 1")
+					asm_code("setne al")
+					asm_code("setp cl") ''necessary to handle undefined values
+					asm_code("or al, cl",KNOALL)
+					if rcxpushed then
+						asm_code("pop rcx",KNOALL)
 					end if
 					asm_code("mov "+op1+", al")
-				end if
+				else
+					hEmitRoundFloat(FB_DATATYPE_DOUBLE)
+					if v1dtype=FB_DATATYPE_LONGINT then
+						asm_code("mov "+op1+", rax")
+					elseif v1dtype=FB_DATATYPE_LONG Or v1dtype=FB_DATATYPE_ULONG then
+						asm_code("mov "+op1+", eax")
+					elseif v1dtype=FB_DATATYPE_SHORT Or v1dtype=FB_DATATYPE_USHORT then
+						asm_code("mov "+op1+", ax")
+					else
+						asm_code("mov "+op1+", al")
+					end if
+				End If
 			else
 				asm_error("Converting float to int 01")
 			end if
@@ -5847,7 +6046,7 @@ private sub _emitconvert( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 				reghandle(reg)=KREGFREE
 
 				asm_code("movabs "+regtempo+", -9223372036854775808")
-				asm_code("xor rax,"+regtempo)
+				asm_code("xor rax, "+regtempo)
 				asm_code(lname2+":")
 				asm_code("mov "+op1+", rax")
 
@@ -5863,23 +6062,34 @@ private sub _emitconvert( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 					asm_code("movss xmm0, "+op2)
 				end if
 
-				hEmitRoundFloat(FB_DATATYPE_SINGLE)
-
-				if v1dtype=FB_DATATYPE_LONGINT then
-					asm_code("mov "+op1+", rax")
-				elseif v1dtype=FB_DATATYPE_LONG Or v1dtype=FB_DATATYPE_ULONG then
-					asm_code("mov "+op1+", eax")
-				elseif v1dtype=FB_DATATYPE_SHORT Or v1dtype=FB_DATATYPE_USHORT then
-					asm_code("mov "+op1+", ax")
-				else
-					if v1dtype=FB_DATATYPE_BOOLEAN then
-						asm_info("Single to boolean, <>0 --> 1")
-						asm_code("cmp rax, 0")
-						asm_code("setne al",KNOFREE)
-						'asm_code("neg al")
+				if v1dtype=FB_DATATYPE_BOOLEAN then
+					dim as integer rcxpushed
+					if reghandle(KREG_RCX)<>KREGFREE then
+						asm_code("push rcx",KNOALL)
+						rcxpushed=1
+					end if
+					asm_code("pxor xmm1, xmm1")
+					asm_code("ucomiss xmm0, xmm1")
+					asm_info("Single to boolean, <>0 --> 1")
+					asm_code("setne al")
+					asm_code("setp cl") ''necessary to handle undefined values
+					asm_code("or al, cl",KNOALL)
+					if rcxpushed then
+						asm_code("pop rcx",KNOALL)
 					end if
 					asm_code("mov "+op1+", al")
-				end if
+				else
+					hEmitRoundFloat(FB_DATATYPE_SINGLE)
+					if v1dtype=FB_DATATYPE_LONGINT then
+						asm_code("mov "+op1+", rax")
+					elseif v1dtype=FB_DATATYPE_LONG Or v1dtype=FB_DATATYPE_ULONG then
+						asm_code("mov "+op1+", eax")
+					elseif v1dtype=FB_DATATYPE_SHORT Or v1dtype=FB_DATATYPE_USHORT then
+						asm_code("mov "+op1+", ax")
+					else
+						asm_code("mov "+op1+", al")
+					end if
+				End If
 			else
 				asm_error("Converting float to int 02")
 			end if
@@ -6011,6 +6221,34 @@ private sub emitStoreStruct(byval v2 as IRVREG ptr,byref op1 as string,byref op3
 
 	asm_code("lea rax, "+op1)
 	asm_code("push rdx")  ''not sure useful, same for pop
+	if lgtv<8 then
+		''structure of 3, 5, 6 or 7 bytes returned in RAX, only its bytes are written
+		asm_code("mov rdx,"+str(v2->ofs)+"[rbp]")
+		select case as const lgtv
+			case 3
+				asm_code("mov [rax], dx")
+				asm_code("shr rdx, 16")
+				asm_code("mov [rax+2], dl")
+			case 5
+				asm_code("mov [rax], edx")
+				asm_code("shr rdx, 32")
+				asm_code("mov [rax+4], dl")
+			case 6
+				asm_code("mov [rax], edx")
+				asm_code("shr rdx, 32")
+				asm_code("mov [rax+4], dx")
+			case 7
+				asm_code("mov [rax], edx")
+				asm_code("shr rdx, 32")
+				asm_code("mov [rax+4], dx")
+				asm_code("shr rdx, 16")
+				asm_code("mov [rax+6], dl")
+			case else
+				asm_error("emitStoreStruct : unexpected structure size "+str(lgtv))
+		end select
+		asm_code("pop rdx")
+		exit sub
+	end if
 	''moving 8 first bytes
 	asm_code("mov rdx,"+str(v2->ofs)+"[rbp]")
 	asm_code("mov [rax], rdx")
@@ -6146,13 +6384,10 @@ private sub _emitstore( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 
 	if( hIsStructIn2Regs( v2 ) ) then
 		'' for Linux structures can be returned in 2 registers so needs a special handling
-		if v1->typ=IR_VREGTYPE_VAR andalso v1->sym<>0 andalso ( v1->sym->stats and FB_SYMBSTATS_IMPLICIT ) then
-			asm_info("Replacing  "+str(v1->sym->ofs)+" by "+str(v2->ofs))
-			v1->sym->ofs=v2->ofs
-			asm_info("v1="+vregdumpfull(v1))
-		else
-			emitStoreStruct(v2,op1,op3)
-		end if
+		emitStoreStruct(v2,op1,op3)
+		exit sub
+	elseif typeGetDtAndPtrOnly(v2->dtype)=FB_DATATYPE_STRUCT then
+		emitStoreStruct(v2,op1,op3)
 		exit sub
 	end if
 
@@ -6196,7 +6431,7 @@ private sub _emitstore( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 			op2=*symbGetMangledName(v2->sym)+"[rip+"+str(v2->ofs)+"]" ''used with lea
 
 		case IR_VREGTYPE_IMM
-			if v1->dtype=FB_DATATYPE_BOOLEAN and v2->value.i<>0 then
+			if typeGetDtAndPtrOnly(v1->dtype)=FB_DATATYPE_BOOLEAN and v2->value.i<>0 then
 				v2->value.i=1
 			end if
 			if typeGetClass( v2->dtype ) = FB_DATACLASS_FPOINT then
@@ -6425,6 +6660,7 @@ private sub _emitloadres(byval v1 as IRVREG ptr,byval vr as IRVREG Ptr)
 		''assuming in this case fb$result is always defined like xxx[rbp]
 		if v1->typ<>IR_VREGTYPE_VAR orelse ( symbIsStatic(v1->sym) Or symbisshared(v1->sym) )then
 			asm_error("IR_VREGTYPE not handled in emitloadres (linux)")
+			exit sub
 		end if
 		lgt=v1->sym->lgt
 		op2=Str(v1->ofs+8)+"[rbp]"
@@ -6499,6 +6735,9 @@ private sub _emitloadres(byval v1 as IRVREG ptr,byval vr as IRVREG Ptr)
 				asm_code("movzx "+*regstrq(KREG_RAX)+", WORD PTR "+op1)
 			case FB_DATATYPE_BYTE,FB_DATATYPE_UBYTE,FB_DATATYPE_BOOLEAN,FB_DATATYPE_CHAR
 				asm_code("movzx "+*regstrq(KREG_RAX)+", BYTE PTR "+op1)
+			case FB_DATATYPE_STRUCT
+				''for linux case lenght 3,5,6,7
+				asm_code("mov rax, "+op1)
 			case else
 				asm_error("in loadres datatype not handled ="+typedumpToStr(v1->dtype,0))
 		end select
@@ -6634,7 +6873,8 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 	dim as IRVREG ptr tempo1
 	dim as FB_STRUCT_INREG retin2regs
 
-	''if hdocall ever becomes reentrant these three globals must be saved/restored around the recursive call.	
+	asm_section_current=""
+	''if hdocall ever becomes reentrant these three globals must be saved/restored around the recursive call.
 	pushnbstr=0
 	pushsize=0
 	pushpad=0
@@ -6653,6 +6893,8 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 	'' args
 	arg = listGetTail( @irhl.callargs )
 	while( arg andalso (arg->level = level) )
+		dim as string str_rsp_offset
+		dim as string str_xmm_reg
 		prev = listGetPrev( arg )
 		v2 = arg->vr
 		op3=""
@@ -6725,6 +6967,8 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 
 		if typeget(dtype)=FB_DATATYPE_POINTER then dtype=FB_DATATYPE_INTEGER
 		paramtype=param_analyze(dtype,v2->subtype,cptarg,cptint,cptfloat)
+		str_rsp_offset = Str((cptarg-1)*8) + "[rsp]"
+		str_xmm_reg = "xmm" + Str(cptfloat-1)
 		asm_info("KPARAM="+str(paramtype))
 
 		if paramtype>=KPARAMSK0 then
@@ -6740,7 +6984,15 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 					asm_info("typeclass="+str(typeGetClass( dtype ))+" "+str(FB_DATACLASS_FPOINT))
 					if typeGetClass( dtype ) = FB_DATACLASS_FPOINT then
 						if dtype=FB_DATATYPE_SINGLE then
-							MPUSH("push "+op1)
+							''push imm32 is sign-extended so for handling negative values including -0.0 case
+							''the value is moved in eax then pushed (MPUSH lines are written in reverse order)
+							dim as single temposng = v2->value.f
+							if (*cptr(ulong ptr,@temposng) and &h80000000)=0 then
+								MPUSH("push "+op1)
+							else
+								MPUSH("push rax")
+								MPUSH("mov eax, "+op1)
+							end if
 						else
 							MPUSH("push rax")
 							MPUSH("mov rax, "+op1)
@@ -6822,28 +7074,28 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 					if v2->typ=IR_VREGTYPE_REG then
 						select case as const lgt
 							case 1
-								asm_code("mov BYTE PTR "+Str((cptarg-1)*8)+"[rsp], "+op1)
+								asm_code("mov BYTE PTR "+str_rsp_offset+", "+op1)
 							case 2
-								asm_code("mov WORD PTR "+Str((cptarg-1)*8)+"[rsp], "+op1)
+								asm_code("mov WORD PTR "+str_rsp_offset+", "+op1)
 							case 4
-								asm_code("mov DWORD PTR "+Str((cptarg-1)*8)+"[rsp], "+op1)
+								asm_code("mov DWORD PTR "+str_rsp_offset+", "+op1)
 							case 8
-								asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], "+op1)
+								asm_code("mov QWORD PTR "+str_rsp_offset+", "+op1)
 						end select
 					else
 						select case as const lgt
 							case 1
 								asm_code("mov al, "+op1)
-								asm_code("mov BYTE PTR "+Str((cptarg-1)*8)+"[rsp], al")
+								asm_code("mov BYTE PTR "+str_rsp_offset+", al")
 							case 2
 								asm_code("mov ax, "+op1)
-								asm_code("mov WORD PTR "+Str((cptarg-1)*8)+"[rsp], ax")
+								asm_code("mov WORD PTR "+str_rsp_offset+", ax")
 							case 4
 								asm_code("mov eax, "+op1)
-								asm_code("mov DWORD PTR "+Str((cptarg-1)*8)+"[rsp], eax")
+								asm_code("mov DWORD PTR "+str_rsp_offset+", eax")
 							case 8
 								asm_code("mov rax, "+op1)
-								asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], rax")
+								asm_code("mov QWORD PTR "+str_rsp_offset+", rax")
 						end select
 					end if
 				elseif paramtype=KPARAMSK2 then
@@ -6853,40 +7105,43 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 					'asm_info("datatype="+str(typeGetDtOnly( v2->dtype ))+" "+str(FB_DATATYPE_FUNCTION))
 					'asm_info("DLL="+str(fbGetOption( FB_COMPOPT_OUTTYPE ))+" "+str(FB_OUTTYPE_DYNAMICLIB))
 
+					''maybe necessary ? if v2->typ=IR_VREGTYPE_REG then
+						''asm_code("mov "+*regstrq(listreg(cptint))+", "+op1)
+						''else
 					asm_code("lea "+*regstrq(listreg(cptint))+", "+op1)
 
 					''byval structure passed by pointer
 					asm_info("copying byval parameter on stack")
 					asm_info("stk="+Str(ctx.stkcopy))
 					'ctx.stkcopy=(symbGetRealSize( v2->subtype )+ctx.stkcopy+v2->subtype->lgt-1) And (Not(v2->subtype->lgt-1))
-					ctx.stkcopy=(v2->subtype->lgt +ctx.stkcopy+v2->subtype->lgt-1) And (Not(v2->subtype->lgt-1))
-					ctx.stkcopy+=8-(ctx.stkcopy mod 8)
+					ctx.stkcopy = (ctx.stkcopy + v2->subtype->lgt + 7) and (not 7)
 					asm_info("stk12="+Str(ctx.stkcopy))
 					regtempo=*regstrq(listreg(cptint))
 					memcopy(v2->subtype->lgt,regtempo,str(-ctx.stkcopy)+"[rbp]",KUSE_LEA,KUSE_LEA)
 					asm_code("lea "+*regstrq(listreg(cptint))+", "+str(-ctx.stkcopy)+"[rbp]")
 
 					if variadic=true and ctx.target=FB_COMPTARGET_WIN32 then
-						asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], "+*regstrq(listreg(cptint)),KNOOPTIM)
+						asm_code("mov QWORD PTR "+str_rsp_offset+", "+*regstrq(listreg(cptint)),KNOOPTIM)
 					end if
 				else
 					''KPARAMSK3
 					if v2->typ=IR_VREGTYPE_IMM then
 						''Immediat
 						if dtype=FB_DATATYPE_SINGLE then
-							if v2->value.f=0 then
+							''-0.0 case
+							if v2->value.i = 0 then
 								asm_code("xor eax, eax")
 							else
 								asm_code("mov eax, "+op1)
 							end if
-							asm_code("mov DWORD PTR "+Str((cptarg-1)*8)+"[rsp], eax")
+							asm_code("mov DWORD PTR "+str_rsp_offset+", eax")
 						elseif dtype=FB_DATATYPE_DOUBLE then
-							if v2->value.f=0 then
+							if v2->value.i = 0 then
 								asm_code("xor rax, rax")
 							else
 								asm_code("mov rax, "+op1)
 							end if
-							asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], rax")
+							asm_code("mov QWORD PTR "+str_rsp_offset+", rax")
 						else
 							if v2->value.i<-2147483648 or v2->value.i>2147483647 then
 								if v2->value.i>=0 and v2->value.i<4294967296 then
@@ -6894,9 +7149,9 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 								else
 									asm_code("mov rax, "+op1)
 								end if
-								asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], rax")
+								asm_code("mov QWORD PTR "+str_rsp_offset+", rax")
 							else
-								asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], "+op1)
+								asm_code("mov QWORD PTR "+str_rsp_offset+", "+op1)
 							end if
 						end if
 					else
@@ -6906,14 +7161,13 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 								''byval structure passed by pointer copy on stack
 								asm_info("copying byval parameter on stack")
 								asm_info("stk="+Str(ctx.stkcopy))
-								ctx.stkcopy=(v2->subtype->lgt+ctx.stkcopy+v2->subtype->lgt-1) And (Not(v2->subtype->lgt-1))
-								ctx.stkcopy+=8-(ctx.stkcopy mod 8)
+								ctx.stkcopy = (ctx.stkcopy + v2->subtype->lgt + 7) and (not 7)
 								asm_info("stk10="+Str(ctx.stkcopy))
 								memcopy(v2->subtype->lgt,op1,str(-ctx.stkcopy)+"[rbp]",KUSE_MOV,KUSE_LEA)
 								asm_code("lea rax, "+Str(-ctx.stkcopy)+"[rbp]")
-								asm_code("mov "+Str((cptarg-1)*8)+"[rsp], rax")
+								asm_code("mov "+str_rsp_offset+", rax")
 							else
-								asm_code("mov "+Str((cptarg-1)*8)+"[rsp], "+op1)
+								asm_code("mov "+str_rsp_offset+", "+op1)
 							end if
 						else
 							if v2->typ=IR_VREGTYPE_OFS or (dtype=FB_DATATYPE_STRUCT) then
@@ -6930,14 +7184,13 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 								 ''byval structure passed by pointer copy on stack
 								asm_info("copying byval parameter on stack")
 								asm_info("stk="+Str(ctx.stkcopy))
-								ctx.stkcopy=(v2->subtype->lgt +ctx.stkcopy+v2->subtype->lgt-1) And (Not(v2->subtype->lgt-1))
-								ctx.stkcopy+=8-(ctx.stkcopy mod 8)
+								ctx.stkcopy = (ctx.stkcopy + v2->subtype->lgt + 7) and (not 7)
 								asm_info("stk11="+Str(ctx.stkcopy))
 								memcopy(v2->subtype->lgt,"rax",Str(-ctx.stkcopy)+"[rbp]",KUSE_MOV,KUSE_LEA)
 								asm_code("lea rax, "+Str(-ctx.stkcopy)+"[rbp]")
-								asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], rax")
+								asm_code("mov QWORD PTR "+str_rsp_offset+", rax")
 							else
-								asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], rax")
+								asm_code("mov QWORD PTR "+str_rsp_offset+", rax")
 							end if
 						end if
 					end if
@@ -6954,22 +7207,26 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 			if v2->typ=IR_VREGTYPE_IMM then
 				''Immediat
 				if dtype=FB_DATATYPE_SINGLE then
-					if v2->value.f=0 then
-						asm_code("xor eax, eax")
+					''-0.0 case
+					if v2->value.i = 0 then
+						asm_code("pxor "+str_xmm_reg + ", "+str_xmm_reg)
 					else
 						asm_code("mov eax, "+op1)
+						asm_code("movd " + str_xmm_reg + ", eax")
 					end if
-					asm_code("movd xmm"+Str(cptfloat-1)+", eax")
 				elseif dtype=FB_DATATYPE_DOUBLE then
-					if v2->value.f=0 then
-						asm_code("xor eax, eax") ''whole rax zeroed
+					if v2->value.i = 0 then
+						asm_code("pxor "+str_xmm_reg + ", "+str_xmm_reg)
 					else
 						asm_code("mov rax, "+op1)
+						asm_code("movq "+str_xmm_reg+", rax")
 					end if
-					asm_code("movq xmm"+Str(cptfloat-1)+", rax")
+
 					if variadic=true and ctx.target=FB_COMPTARGET_WIN32 then
 						''move also directly on stack only for win32
-						asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], rax",KNOOPTIM)
+						asm_code("movq QWORD PTR "+str_rsp_offset+", "+str_xmm_reg,KNOOPTIM)
+						''also in General purpose register
+						asm_code("movq "+*regstrq(listreg(cptint))+", "+str_xmm_reg)
 					end if
 				else
 					''whole number
@@ -6987,7 +7244,7 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 						end select
 					end if
 					if variadic=true and ctx.target=FB_COMPTARGET_WIN32 then
-						asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], "+*regstrq(listreg(cptint)),KNOOPTIM)
+						asm_code("mov QWORD PTR "+str_rsp_offset+", "+*regstrq(listreg(cptint)),KNOOPTIM)
 					end if
 				end if
 			''=======================================
@@ -7003,18 +7260,18 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 				if ctx.systemv then
 					select case as const paramtype
 						case KPARAMR1
-							reg_fillr(lgt,op1,cptint,listreg(),reg2)
+							reg_fillr(lgt,op1,cptint,reg2)
 						case KPARAMRR
-							reg_fillr(8,op1,cptint-1,listreg(),reg2)
-							reg_fillr(lgt,op1,cptint,listreg(),reg2)
+							reg_fillr(8,op1,cptint-1,reg2)
+							reg_fillr(lgt,op1,cptint,reg2)
 						case KPARAMRX
-							reg_fillr(8,op1,cptint,listreg(),reg2)
+							reg_fillr(8,op1,cptint,reg2)
 							reg_fillx(lgt,op1,cptfloat)
 						case KPARAMX1
 							reg_fillx(lgt,op1,cptfloat)
 						case KPARAMXR
 							reg_fillx(8,op1,cptfloat)
-							reg_fillr(lgt,op1,cptint,listreg(),reg2)
+							reg_fillr(lgt,op1,cptint,reg2)
 						case KPARAMXX
 							reg_fillx(8,op1,cptfloat-1)
 							reg_fillx(lgt,op1,cptfloat)
@@ -7022,7 +7279,7 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 				else
 					'' WDS
 					if paramtype=KPARAMR1 then
-						reg_fillr(lgt,op1,cptint,listreg(),reg2)
+						reg_fillr(lgt,op1,cptint,reg2)
 					elseif paramtype=KPARAMX1 then
 						reg_fillx(lgt,op1,cptfloat)
 					else
@@ -7030,28 +7287,28 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 						if v2->typ=IR_VREGTYPE_REG then
 							select case as const lgt
 								case 1
-									asm_code("mov BYTE PTR "+Str((cptarg-1)*8)+"[rsp], "+op1)
+									asm_code("mov BYTE PTR "+str_rsp_offset+", "+op1)
 								case 2
-									asm_code("mov WORD PTR "+Str((cptarg-1)*8)+"[rsp], "+op1)
+									asm_code("mov WORD PTR "+str_rsp_offset+", "+op1)
 								case 4
-									asm_code("mov DWORD PTR "+Str((cptarg-1)*8)+"[rsp], "+op1)
+									asm_code("mov DWORD PTR "+str_rsp_offset+", "+op1)
 								case 8
-									asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], "+op1)
+									asm_code("mov QWORD PTR "+str_rsp_offset+", "+op1)
 							end select
 						else
 							select case as const lgt
 								case 1
 									asm_code("mov al, "+op1)
-									asm_code("mov BYTE PTR "+Str((cptarg-1)*8)+"[rsp], al")
+									asm_code("mov BYTE PTR "+str_rsp_offset+", al")
 								case 2
 									asm_code("mov ax, "+op1)
-									asm_code("mov WORD PTR "+Str((cptarg-1)*8)+"[rsp], ax")
+									asm_code("mov WORD PTR "+str_rsp_offset+", ax")
 								case 4
 									asm_code("mov eax, "+op1)
-									asm_code("mov DWORD PTR "+Str((cptarg-1)*8)+"[rsp], eax")
+									asm_code("mov DWORD PTR "+str_rsp_offset+", eax")
 								case 8
 									asm_code("mov rax, "+op1)
-									asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], rax")
+									asm_code("mov QWORD PTR "+str_rsp_offset+", rax")
 							end select
 						end if
 					end if
@@ -7065,27 +7322,27 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 						asm_code("lea "+*regstrq(listreg(cptint))+", "+op1)
 					end if
 					if variadic=true and ctx.target=FB_COMPTARGET_WIN32 then
-						asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], "+*regstrq(listreg(cptint)),KNOOPTIM)
+						asm_code("mov QWORD PTR "+str_rsp_offset+", "+*regstrq(listreg(cptint)),KNOOPTIM)
 					end if
 				else
 					''====   not byval nor OFS
 					if( typeGetClass( dtype ) = FB_DATACLASS_FPOINT ) then
 						if dtype=FB_DATATYPE_DOUBLE then
 							if v2->typ=IR_VREGTYPE_REG then
-								asm_code("movq xmm"+Str(cptfloat-1)+", "+op1)
+								asm_code("movq "+str_xmm_reg+", "+op1)
 							else
-								asm_code("movsd xmm"+Str(cptfloat-1)+", "+op1)
+								asm_code("movsd "+str_xmm_reg+", "+op1)
 							end if
 						else '' FB_DATATYPE_SINGLE
 							if v2->typ=IR_VREGTYPE_REG then
-								asm_code("movd xmm"+Str(cptfloat-1)+", "+op1)
+								asm_code("movd "+str_xmm_reg+", "+op1)
 							else
-								asm_code("movss xmm"+Str(cptfloat-1)+", "+op1)
+								asm_code("movss "+str_xmm_reg+", "+op1)
 							end if
 						end if
 						if variadic=true and ctx.target=FB_COMPTARGET_WIN32 then
-							asm_code("movsd QWORD PTR "+Str((cptarg-1)*8)+"[rsp], xmm"+Str(cptfloat-1),KNOOPTIM)
-							asm_code("movq "+*regstrq(listreg(cptint))+", xmm"+Str(cptfloat-1))
+							asm_code("movsd QWORD PTR "+str_rsp_offset+", "+str_xmm_reg,KNOOPTIM)
+							asm_code("movq "+*regstrq(listreg(cptint))+", "+str_xmm_reg)
 						end if
 					else
 						reg_transfer(listreg(cptint),reg2)''is the reg free ?
@@ -7138,7 +7395,7 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 						end select
 
 						if variadic=true and ctx.target=FB_COMPTARGET_WIN32 then
-							asm_code("mov QWORD PTR "+Str((cptarg-1)*8)+"[rsp], "+*regstrq(listreg(cptint)),KNOOPTIM)
+							asm_code("mov QWORD PTR "+str_rsp_offset+", "+*regstrq(listreg(cptint)),KNOOPTIM)
 						end if
 					end if
 				end if
@@ -7163,15 +7420,15 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 	if pushsize then
 		if pushsize mod 16 then
 			''should be a multiple of 16
-			pushpad=16-(pushsize mod 16)
+			pushpad = (16 - (pushsize and 15)) and 15
 			asm_code("sub rsp, "+str(pushpad))
 		end if
 		for istr as integer =pushnbstr to 1 step -1
-			if right(pushstr(istr),3)="#NO" then
-				asm_code(pushstr(istr),KNOOPTIM)
-			else
+			'if right(pushstr(istr),3)="#NO" then  ''no MPUSH'ed string ever ends with "#NO"
+				'asm_code(pushstr(istr),KNOOPTIM)
+			'else
 				asm_code(pushstr(istr))
-			end if
+			'end if
 		next
 	end if
 	''unlock registers to avoid save just below
@@ -7182,7 +7439,11 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 	if variadic=true then
 		if ctx.systemv then
 			''eax indicates if there is at least a float parameter
-			asm_code("mov eax, "+str(iif(cptfloat<=8,cptfloat,8)))
+			if cptfloat = 0 then
+				asm_code("xor eax, eax")
+			Else
+				asm_code("mov eax, "+str(iif(cptfloat<=8,cptfloat,8)))
+			end if
 		end if
 	end if
 
@@ -7299,6 +7560,13 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 					case FB_DATATYPE_BYTE,FB_DATATYPE_UBYTE,FB_DATATYPE_BOOLEAN,FB_DATATYPE_CHAR
 						op1=*regstrb(reg_findreal(vr->reg))
 						asm_code("mov "+op1+", "+*regstrb(KREG_RAX))
+					case FB_DATATYPE_STRUCT
+						''Structure returned in rax only linux 3 5 6 7
+						vr->typ=IR_VREGTYPE_VAR ''for use when argument
+						ctx.stk+=typeGetSize( FB_DATATYPE_LONGINT ) ''reserving 8 bytes
+						vr->ofs=-ctx.stk
+						asm_info("new vr="+vregdumpfull(vr))
+						asm_code("mov "+str(vr->ofs)+  "[rbp], rax")
 					case else
 						asm_error("in hdocall datatype not handled 04 ="+typedumpToStr(dtype,0))
 						op1=*regstrq(KREG_XXX)
@@ -7410,8 +7678,8 @@ private sub _emitbranch( byval op as integer, byval label as FBSYMBOL ptr )
 	end if
 end sub
 private sub _emitreturn( byval bytestopop as integer )
-	asm_info("return for gosub="+str(bytestopop))
-	asm_code("add rsp, 88 # restore stack for gosub",KNOFREE)
+	asm_info("return for gosub="+str(bytestopop)) ''bytestopop is deliberately unused on x86-64
+	asm_code("add rsp, "+Str(KGOSUBSTK)+" # restore stack for gosub",KNOFREE)
 	asm_code("ret",KNOALL)
 end sub
 private sub _emitjmptb _
@@ -7460,13 +7728,14 @@ private sub _emitjmptb _
 		asm_section(".data")
 		asm_code(".align 8")
 		asm_code(lname+":")
+		dim as string defline = ".quad "+*symbGetMangledName(deflabel)
 		for isel as integer = 0 to span
 			''asm_info("values="+str(isel)+" "+str(idx)+" "+str(values[idx]))
-			if isel=values[idx] then
+			if idx < labelcount andalso isel=values[idx] then
 				asm_code(".quad "+*symbGetMangledName( labels[idx]))
 				idx+=1
 			else
-				asm_code(".quad "+*symbGetMangledName(deflabel))
+				asm_code(defline)
 			end if
 		next
 		asm_section(".text")
@@ -7513,33 +7782,30 @@ private sub _emitmem(byval op as integer,byval v1 as IRVREG ptr,byval v2 as IRVR
 
 				if ctx.systemv then
 					''if rdi, rsi or rdx are used moved to another register
-					if reghandle(KREG_RDI)<>KREGFREE and reghandle(KREG_RDI)<>KREGLOCK then
-						vreg=reghandle(KREG_RDI)
-						tempreg=reg_findfree(vreg)
-						reghandle(KREG_RDI)=KREGFREE
-						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDI))
-					end if
-
-					if reghandle(KREG_RSI)<>KREGFREE and reghandle(KREG_RSI)<>KREGLOCK then
-						vreg=reghandle(KREG_RSI)
-						tempreg=reg_findfree(vreg)
-						reghandle(KREG_RSI)=KREGFREE
-						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RSI))
-					end if
-
-					if reghandle(KREG_RDX)<>KREGFREE and reghandle(KREG_RDX)<>KREGLOCK then
-						vreg=reghandle(KREG_RDX)
-						tempreg=reg_findfree(vreg)
-						reghandle(KREG_RDX)=KREGFREE
-						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDX))
-					end if
-
-
 					if op1<>"rdi" then
+						if reghandle(KREG_RDI)<>KREGLOCK then
+							vreg=reghandle(KREG_RDI)
+							tempreg=reg_findfree(vreg)
+							reghandle(KREG_RDI)=KREGLOCK
+							asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDI))
+						end if
 						asm_code("mov rdi, "+op1)
 					end if
 
+					if reghandle(KREG_RSI)<>KREGLOCK then
+						vreg=reghandle(KREG_RSI)
+						tempreg=reg_findfree(vreg)
+						reghandle(KREG_RSI)=KREGLOCK
+						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RSI))
+					end if
 					asm_code("mov rsi, "+str(fillchar),KNOALL)
+
+					if reghandle(KREG_RDX)<>KREGLOCK then
+						vreg=reghandle(KREG_RDX)
+						tempreg=reg_findfree(vreg)
+						reghandle(KREG_RDX)=KREGLOCK
+						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDX))
+					end if
 
 					if v2->typ=IR_VREGTYPE_REG then
 						op2=*regstrq(reg_findreal(v2->reg))
@@ -7555,32 +7821,30 @@ private sub _emitmem(byval op as integer,byval v1 as IRVREG ptr,byval v2 as IRVR
 					End If
 				else
 					''if rcx, rdx or r8 are used moved to another register
-					if reghandle(KREG_RCX)<>KREGLOCK then ''as rcx is used need to transfer its contain to another register
-						vreg=reghandle(KREG_RCX)
-						tempreg=reg_findfree(vreg)
-						reghandle(KREG_RCX)=KREGFREE
-						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RCX))
+					if op1<>"rcx" then
+						if reghandle(KREG_RCX)<>KREGLOCK then ''as rcx is used need to transfer its contain to another register
+							vreg=reghandle(KREG_RCX)
+							tempreg=reg_findfree(vreg)
+							reghandle(KREG_RCX)=KREGLOCK
+							asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RCX))
+						end if
+						asm_code("mov rcx, "+op1)
 					end if
 
 					if reghandle(KREG_RDX)<>KREGLOCK then
 						vreg=reghandle(KREG_RDX)
 						tempreg=reg_findfree(vreg)
-						reghandle(KREG_RDX)=KREGFREE
+						reghandle(KREG_RDX)=KREGLOCK
 						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_RDX))
 					end if
+					asm_code("mov rdx, "+str(fillchar),KNOALL)
 
 					if reghandle(KREG_R8)<>KREGLOCK then
 						vreg=reghandle(KREG_R8)
 						tempreg=reg_findfree(vreg)
-						reghandle(KREG_R8)=KREGFREE
+						reghandle(KREG_R8)=KREGLOCK
 						asm_code("mov "+*regstrq(tempreg)+", "+*regstrq(KREG_R8))
 					end if
-
-					if op1<>"rcx" then
-						asm_code("mov rcx, "+op1)
-					end if
-
-					asm_code("mov rdx, "+str(fillchar),KNOALL)
 
 					if v2->typ=IR_VREGTYPE_REG then
 						op2=*regstrq(reg_findreal(v2->reg))
@@ -7648,17 +7912,20 @@ private sub _emitmem(byval op as integer,byval v1 as IRVREG ptr,byval v2 as IRVR
 							asm_code("mov QWORD PTR [rax], 0")
 						end if
 					else
-						dim as ulongint fill4 = (fillchar and 255)
-						fill4 or= fill4 shl 8
-						fill4 or= fill4 shl 16
+						dim as ulongint fill8 = (fillchar and 255)
+						fill8 or= fill8 shl 8
+						fill8 or= fill8 shl 16
+						fill8 or= fill8 shl 32
+
+						dim as integer tempreg = reg_findfree(999997)
+						asm_code("mov "+*regstrq(tempreg)+", "+Str(fill8))
 						if v1->typ=IR_VREGTYPE_REG then
-							asm_code("mov DWORD PTR ["+op1+"], " + str(fill4))
-							asm_code("mov DWORD PTR 4["+op1+"], " + str(fill4))
+							asm_code("mov QWORD PTR ["+op1+"], " + *regstrq(tempreg))
 						else
 							asm_code(instruc+"rax, "+op1)
-							asm_code("mov DWORD PTR [rax], " + str(fill4))
-							asm_code("mov DWORD PTR 4[rax], " + str(fill4))
+							asm_code("mov QWORD PTR [rax], " + *regstrq(tempreg))
 						end if
+						reghandle(tempreg) = KREGFREE
 					end if
 			end select
 
@@ -7779,7 +8046,7 @@ private sub _emitmem(byval op as integer,byval v1 as IRVREG ptr,byval v2 as IRVR
 end sub
 private sub _emitcomment( byval text as zstring ptr )
 	#ifdef basicdata
-		if text=0 Or LTrim(*text)="" Or left(ltrim(*text, Any Chr(32)+Chr(9)),1)="'" then exit sub
+		if text=0 Orelse LTrim(*text)="" Orelse left(ltrim(*text, Any Chr(32)+Chr(9)),1)="'" then exit sub
 
 		hWriteasm64 ( "# -----------------------------------------")
 		hWriteasm64 ( "# basic --> " + Trim(*text, Any " "+Chr(9)) )
@@ -7850,7 +8117,7 @@ private sub _emitvarinibegin( byval sym as FBSYMBOL ptr )
 	end if
 end sub
 private sub _emitvarinii( byval sym as FBSYMBOL ptr, byval value as longint )
-	dim as string siz
+	dim as zstring ptr siz
 	dim as integer lgt
 	'var dtype = typeGetDtOnly(symbGetType( sym ))
 	var dtype = symbGetType( sym )
@@ -7865,29 +8132,31 @@ private sub _emitvarinii( byval sym as FBSYMBOL ptr, byval value as longint )
 
 	select case as const typeGetSize( dtype )
 		case 1
-			siz=".byte"
+			siz=@".byte 0x"
 			lgt=2
 		case 2
-			siz=".word"
+			siz=@".word 0x"
 			lgt=4
 		case 4
-			siz=".long"
+			siz=@".long 0x"
 			lgt=8
 		case 8
-			siz=".quad"
+			siz=@".quad 0x"
 			lgt=16
 		case else
 			asm_info("siz=unknown"+" dtype="+Str(dtype)+" size="+Str(typeGetSize( dtype ))+ "--> default siz=quad 8")
-			siz=".quad"
-			lgt=8
+			siz=@".quad 0x"
+			lgt=16
 	end select
-	asm_code(siz+" 0x" + right(hex( value ),lgt)+" # "+Str(value))
+	asm_info("Decimal value = "+Str(value))
+	asm_code(*siz + right(hex( value ),lgt))
 
 end sub
 private sub _emitvarinif( byval sym as FBSYMBOL ptr, byval value as double )
 	asm_code(hFloatToHex_asm64(value,symbGetType( sym )))
 end sub
 private sub _emitprocbegin(byval proc as FBSYMBOL ptr,byval initlabel as FBSYMBOL ptr)
+	dim as string proc_name = *symbGetMangledName(proc)
 
 	irhlEmitProcBegin( ) ''just : irhl.regcount = 0
 
@@ -7902,12 +8171,13 @@ private sub _emitprocbegin(byval proc as FBSYMBOL ptr,byval initlabel as FBSYMBO
 	ctx.opepass=0
 
 	ctx.variadic=false
-	ctx.proc_txt=""
+	dim as integer ptr textptr=cast(integer ptr,varptr(ctx.proc_txt))+1
+	*textptr=0 ''optimized replacement of ctx.proc_txt=""
 	ctx.section=SECTION_PROLOG
 	ctx.proccalling=false
 	ctxdbg.lnum=-1
 	asm_info("=============================================================================")
-	asm_info("===== Proc begin : "+ *symbGetMangledName( proc )+" =====")
+	asm_info("===== Proc begin : "+ proc_name +" =====")
 	asm_info("=============================================================================")
 
 	ctx.arginteg=0 ''nb arg integer
@@ -7926,7 +8196,7 @@ private sub _emitprocbegin(byval proc as FBSYMBOL ptr,byval initlabel as FBSYMBO
 
 	if( symbIsExport( proc ) ) then
 		asm_section(".drectve")
-		asm_code(".ascii "" -export:"+*symbGetMangledName( proc )+"""")
+		asm_code(".ascii "" -export:"+proc_name+"""")
 		asm_section(".text")
 	end if
 
@@ -7946,10 +8216,10 @@ private sub _emitprocbegin(byval proc as FBSYMBOL ptr,byval initlabel as FBSYMBO
 
 	asm_code(".text")
 	if symbisprivate(proc)=FALSE then
-		asm_code(".globl "+*symbGetMangledName( proc ))
+		asm_code(".globl "+proc_name)
 	end if
-	cfi_windows_asm_code(".seh_proc "+*symbGetMangledName( proc ))
-	asm_code(*symbGetMangledName( proc )+":")
+	cfi_windows_asm_code(".seh_proc "+proc_name)
+	asm_code(proc_name+":")
 	cfi_asm_code(".cfi_startproc")
 
 	asm_info("stk4="+Str(ctx.stk)+" reserved space for saving registers when proc calls")
@@ -7966,8 +8236,7 @@ private sub _emitprocend _
 	byval initlabel as FBSYMBOL ptr, _
 	byval exitlabel as FBSYMBOL ptr _
 	)
-	dim as integer idx
-	dim as string restreg,lname
+	dim as string restreg,lname,proc_name = *symbGetMangledName(proc)
 	asm_info("stk="+Str(ctx.stk))
 	if ctx.stkmax>ctx.stk then ctx.stk=ctx.stkmax
 
@@ -8009,7 +8278,7 @@ private sub _emitprocend _
 		cfi_windows_asm_code(".seh_endprologue")
 
 		if ctx.stk>=culngint( ctx.maxstack ) then
-			dim as string msgex=" proc="+*symbGetMangledName( proc )+" STACK OVERFLOW, review array size, use redim/shared or increase stack size"
+			dim as string msgex=" proc="+proc_name+" STACK OVERFLOW, review array size, use redim/shared or increase stack size"
 			errReportWarnex(FB_WARNINGMSG_HUGEVARONSTACK,0,-1,,strptr(msgex) )
 		end if
 		'inside prolog/epilog
@@ -8042,7 +8311,7 @@ private sub _emitprocend _
 			if ctx.arginteg <6 then asm_code("mov QWORD PTR -112[rbp], r9")
 			''if eax is null no float argument so need to save them
 			lname = *symbUniqueLabel( )
-			asm_code("test eax, eax")
+			asm_code("test al, al")
 			asm_code("jz "+lname)
 			if ctx.argfloat <1 then asm_code("movq QWORD PTR -104[rbp], xmm0")
 			if ctx.argfloat <2 then asm_code("movq QWORD PTR -96[rbp], xmm1")
@@ -8065,7 +8334,7 @@ private sub _emitprocend _
 	end if
 	if( env.clopt.debuginfo = true ) then
 		lname = *symbUniqueLabel( )
-		dbg_addstab(,STAB_TYPE_RBRAC,,lname+"-"+*symbGetMangledName( ctxdbg.proc ))
+		dbg_addstab(,STAB_TYPE_RBRAC,,lname+"-"+proc_name)
 		asm_code(lname+":")
 	end if
 
@@ -8082,7 +8351,7 @@ private sub _emitprocend _
 	cfi_windows_asm_code(".seh_endproc")
 
 	if( env.clopt.debuginfo = true ) then
-		dim as string lname = *symbUniqueLabel( )
+		lname = *symbUniqueLabel( )
 		dbg_addstab(,STAB_TYPE_FUN,,lname+"-"+*symbGetMangledName( ctxdbg.proc ))
 		asm_code(lname+":")
 	end if
@@ -8092,9 +8361,24 @@ private sub _emitprocend _
 	flistReset( @ctx.spillvregs )
 	ctx.vreg_count = 0
 
+	#ifdef __GAS64_DEBUG__
+		''=== probe for checking leak ======
+		scope
+		dim as string leaked
+		for ireg as integer = 0 to KREGUPPER
+			if ireg = KREG_RBP orelse ireg = KREG_RSP then continue for
+			if reghandle(ireg) <> KREGFREE then leaked += " " + *regstrq(ireg) + "=vreg" + str(reghandle(ireg))
+			if regroom(ireg).status <> KROOMFREE then leaked += " " + *regstrq(ireg) + "=ROOM" + str(regroom(ireg).status)
+		next
+		if len(leaked) then print "PROBE " + proc_name + ":" + leaked
+		end scope
+	#endif
+
 	irhlEmitProcEnd( ) ''just flistReset( @irhl.vregs )
 
-	ctx.body_txt+=ctx.prolog_txt+ctx.proc_txt+ctx.epilog_txt ''assembling all the parts
+	ctx.body_txt+=ctx.prolog_txt ''assembling all the parts
+	ctx.body_txt+=ctx.proc_txt
+	ctx.body_txt+=ctx.epilog_txt
 	ctx.section=SECTION_HEAD ''to keep information that could be send after as ctx.epilog_txt will be erased
 
 end sub
@@ -8208,7 +8492,6 @@ private sub _emitMacro( byval op as integer,byval v1 as IRVREG ptr, byval v2 as 
 '# Info --> v2=var PAD4 ofs=48 [integer] symbdump=var local parambyval accessed declared PAD4 [integer]
 '# Info --> vr=<NULL>
 			tempo1 = irhlAllocVreg( FB_DATATYPE_INTEGER, 0 )
-			reg_findfree(tempo1->reg)
 			''gp_offset
 			''fp_offset
 			''overflow_arg_area
@@ -8220,12 +8503,13 @@ private sub _emitMacro( byval op as integer,byval v1 as IRVREG ptr, byval v2 as 
 				asm_code("mov DWORD PTR ["+regvalist+"], "+str(ctx.arginteg*8),KNOALL)  ''offset reg size 4
 				asm_code("mov DWORD PTR 4["+regvalist+"], "+str(ctx.argfloat*8+48)) ''offset float 4
 				startarg=(iif(ctx.arginteg<=6,0,ctx.arginteg-6)+iif(ctx.argfloat<=8,0,ctx.argfloat-8))*8+16
-				asm_code("lea rax,"+str(startarg)+"[rbp]")   ''ad stack
+				asm_code("lea rax, "+str(startarg)+"[rbp]")   ''ad stack
 				asm_code("mov QWORD PTR 8["+regvalist+"], rax")
 				asm_code("lea rax, -152[rbp]") ''ad reg see stack organization
 				asm_code("mov QWORD PTR 16["+regvalist+"], rax")
 
 			else
+				reg_findfree(tempo1->reg)
 				asm_code("lea "+*regstrq(reg_findreal(tempo1->reg))+", "+str(ctx.arginteg*8+16)+"[rbp]")
 				_emitstore(v1,tempo1)
 			end if
