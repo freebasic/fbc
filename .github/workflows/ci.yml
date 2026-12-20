@@ -158,6 +158,17 @@ jobs:
         run: |
           cd tests
           make log-tests FBC="$PWD/../bin/fbc -i $PWD/../inc ${{ matrix.test_flags }}" </dev/null
+          # make log-tests doesn't fail by itself, the results are in failed-*.log
+          if grep RESULT=FAILED failed-*.log; then
+            grep RESULT=FAILED failed-*.log | while read ln; do
+              logfile="$(echo "$ln" | cut -d: -f2)"
+              echo
+              echo "$logfile"
+              echo
+              cat "$logfile"
+            done
+            exit 1
+          fi
 
       - name: Run warning tests
         if: matrix.test_flags == ''
@@ -264,6 +275,17 @@ jobs:
         run: |
           cd tests
           make log-tests FBC="$PWD/../bin/fbc -i $PWD/../inc ${{ matrix.test_flags }}" </dev/null
+          # make log-tests doesn't fail by itself, the results are in failed-*.log
+          if grep RESULT=FAILED failed-*.log; then
+            grep RESULT=FAILED failed-*.log | while read ln; do
+              logfile="$(echo "$ln" | cut -d: -f2)"
+              echo
+              echo "$logfile"
+              echo
+              cat "$logfile"
+            done
+            exit 1
+          fi
 
       - name: Upload fbc binary
         if: success()
