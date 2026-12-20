@@ -201,17 +201,19 @@ jobs:
             inc/
 
   # ===========================================================================
-  # Linux aarch64 (native ARM64 runner)
+  # Linux aarch64, natively on GitHub's ARM runner in a Debian container.
+  # gas64 is x86_64 only, so this uses the gcc backend.
   # ===========================================================================
-  linux-aarch64:
+  linux-arm:
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: "Linux aarch64"
-            build_flags: ""
-            test_flags: ""
+            arch: aarch64
+            image: "arm64v8/debian:bookworm"
+            platform: "linux/arm64"
 
     name: ${{ matrix.name }}
 
@@ -219,116 +221,97 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install dependencies
+      - name: Build and test in ${{ matrix.image }}
         run: |
-          sudo apt-get -qq update
-          sudo apt-get -y --no-install-recommends install \
-            gcc g++ make \
+          cat > ci-arm.sh <<'EOF'
+          set -ex
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get -qq update
+          apt-get -y -qq --no-install-recommends install \
+            ca-certificates wget xz-utils git gcc g++ make \
             libncurses-dev libffi-dev libgl1-mesa-dev libglu1-mesa-dev \
             libgpm-dev libx11-dev libxext-dev libxpm-dev \
-            libxrender-dev libxrandr-dev libcunit1-dev
+            libxrender-dev libxrandr-dev libcunit1-dev libcurl4-openssl-dev
+          uname -m
+          git config --global --add safe.directory /w
 
-      - name: Restore bootstrap cache
-        id: cache-bootstrap
-        uses: actions/cache/restore@v6
-        with:
-          path: bootstrap
-          key: bootstrap-linux-aarch64-${{ env.BOOTSTRAP_VERSION }}
-
-      - name: Download and build bootstrap compiler
-        if: steps.cache-bootstrap.outputs.cache-hit != 'true'
-        run: |
           BOOTSTRAP_PACKAGE="FreeBASIC-${BOOTSTRAP_VERSION}-source-bootstrap"
           wget -q "https://github.com/freebasic/fbc/releases/download/${BOOTSTRAP_VERSION}/${BOOTSTRAP_PACKAGE}.tar.xz"
           tar xf "${BOOTSTRAP_PACKAGE}.tar.xz"
-          cd "${BOOTSTRAP_PACKAGE}"
-          make -j$(nproc) bootstrap
-          cd ..
-          mv "${BOOTSTRAP_PACKAGE}" bootstrap
+          ( cd "${BOOTSTRAP_PACKAGE}" && make -j$(nproc) bootstrap )
 
-      - name: Save bootstrap cache
-        if: steps.cache-bootstrap.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: bootstrap
-          key: bootstrap-linux-aarch64-${{ env.BOOTSTRAP_VERSION }}
-
-      - name: Build fbc (pass 1 - using bootstrap)
-        run: |
           rm -f config.mk
-          printf '%s\n' '${{ matrix.build_flags }}' > config.mk
-          make -j$(nproc) FBC="bootstrap/bin/fbc -i bootstrap/inc" </dev/null
-
-      - name: Rebuild fbc (pass 2 - self-host)
-        run: |
+          echo "CFLAGS += -Werror" > config.mk
+          make -j$(nproc) FBC="$PWD/${BOOTSTRAP_PACKAGE}/bin/fbc -i $PWD/${BOOTSTRAP_PACKAGE}/inc" </dev/null
           mv bin/fbc bin/fbc_pass1
           make -j$(nproc) clean-compiler
-          make -j$(nproc) compiler FBC='bin/fbc_pass1 -i inc' </dev/null
+          make -j$(nproc) compiler FBC="bin/fbc_pass1 -i inc" </dev/null
           rm bin/fbc_pass1
+          bin/fbc -version
 
-      - name: Run unit tests
-        run: |
           cd tests
-          make unit-tests FBC="$PWD/../bin/fbc -i $PWD/../inc ${{ matrix.test_flags }}" </dev/null
-
-      - name: Run log tests
-        run: |
-          cd tests
-          make log-tests FBC="$PWD/../bin/fbc -i $PWD/../inc ${{ matrix.test_flags }}" </dev/null
-          # make log-tests doesn't fail by itself, the results are in failed-*.log
+          make unit-tests FBC="$PWD/../bin/fbc -i $PWD/../inc" </dev/null
+          make log-tests FBC="$PWD/../bin/fbc -i $PWD/../inc" </dev/null
           if grep RESULT=FAILED failed-*.log; then
             grep RESULT=FAILED failed-*.log | while read ln; do
               logfile="$(echo "$ln" | cut -d: -f2)"
-              echo
-              echo "$logfile"
-              echo
+              echo; echo "$logfile"; echo
               cat "$logfile"
             done
             exit 1
           fi
+          EOF
+          docker run --rm --platform ${{ matrix.platform }} \
+            -e BOOTSTRAP_VERSION -v "$PWD:/w" -w /w \
+            ${{ matrix.image }} bash ci-arm.sh
 
       - name: Upload fbc binary
         if: success()
         uses: actions/upload-artifact@v7
         with:
-          name: fbc-linux-aarch64
+          name: fbc-linux-${{ matrix.arch }}
           path: |
             bin/fbc
-            lib/freebasic/linux-aarch64/
+            lib/freebasic/linux-${{ matrix.arch }}/
             inc/
 
   # ===========================================================================
-  # Linux ARM (armv7, cross-compiled on x86_64, tests via QEMU)
+  # Linux armv7 (32-bit ARM, hard float, e.g. Raspberry Pi), cross-compiled on
+  # x86_64 as in St_W's test of #477: arm-linux-gnueabihf-gcc compiles the C
+  # code at native speed, only the ARM fbc runs through QEMU user mode (pass
+  # 2 and a hello world). The whole build under QEMU took over 30 minutes,
+  # and there the unit tests stop at once with a "Bus error", so they aren't
+  # run.
   # ===========================================================================
-  linux-arm:
+  linux-armv7:
     runs-on: ubuntu-24.04
-    name: "Linux armv7 (Raspberry Pi)"
+    name: "Linux armv7 (32-bit, hard float, cross-compiled)"
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install cross-compilation toolchain
+      - name: Install the cross toolchain, the armhf libraries and QEMU
         run: |
           sudo dpkg --add-architecture armhf
-
-          # Restrict existing sources to amd64 only, add ports for armhf
-          sudo sed -i 's/^deb \(http\|mirror\)/deb [arch=amd64] \1/' /etc/apt/sources.list 2>/dev/null || true
-          sudo sed -i 's/^Types: deb$/&\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null || true
-
+          # The Ubuntu archive has no armhf, it is on ports.ubuntu.com
+          f=/etc/apt/sources.list.d/ubuntu.sources
+          grep -q '^Architectures:' $f || sudo sed -i 's/^Types: deb$/&\nArchitectures: amd64/' $f
           sudo tee /etc/apt/sources.list.d/armhf-ports.list > /dev/null <<'EOF'
           deb [arch=armhf] http://ports.ubuntu.com/ noble main universe
           deb [arch=armhf] http://ports.ubuntu.com/ noble-updates main universe
           deb [arch=armhf] http://ports.ubuntu.com/ noble-security main universe
           EOF
-
           sudo apt-get -qq update
-          sudo apt-get -y --no-install-recommends install \
-            gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
-            make \
+          sudo apt-get -y -qq --no-install-recommends install \
+            gcc-arm-linux-gnueabihf qemu-user-static \
             libncurses-dev:armhf libffi-dev:armhf libgl1-mesa-dev:armhf libglu1-mesa-dev:armhf \
             libgpm-dev:armhf libx11-dev:armhf libxext-dev:armhf libxpm-dev:armhf \
             libxrender-dev:armhf libxrandr-dev:armhf
+          # Run ARM programs directly through QEMU (binfmt_misc)
+          test -e /proc/sys/fs/binfmt_misc/qemu-arm || \
+            sudo /lib/systemd/systemd-binfmt /usr/lib/binfmt.d/qemu-arm.conf
+          cat /proc/sys/fs/binfmt_misc/qemu-arm
 
       - name: Restore bootstrap cache
         id: cache-bootstrap
@@ -348,73 +331,48 @@ jobs:
           cd ..
           mv "${BOOTSTRAP_PACKAGE}" bootstrap
 
-      - name: Save bootstrap cache
-        if: steps.cache-bootstrap.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: bootstrap
-          key: bootstrap-linux-x86_64-${{ env.BOOTSTRAP_VERSION }}
-
-      - name: Build fbc (pass 1 - cross-compile using bootstrap)
+      - name: Build fbc (pass 1 - cross-compiled by the bootstrap fbc)
         run: |
           rm -f config.mk
-          printf '%s\n' 'FBFLAGS += -Wc -march=armv7-a+fp' > config.mk
-          echo 'DEFAULT_CPUTYPE_ARM := FB_CPUTYPE_ARMV7A_FP' >> config.mk
-          # The bootstrap fbc resolves runtime libs relative to its own prefix.
-          # Symlink its lib dir to the project build output so it finds the
-          # ARM libs once they're built.
+          cat > config.mk <<'EOF'
+          CFLAGS += -Werror
+          # fbc's default ARM cpu is armv7-a without FPU, but the gcc for
+          # armhf uses hard float: "selected architecture lacks an FPU".
+          # The bootstrap 1.10.1 fbc has no -arch armv7a+fp yet.
+          FBFLAGS += -Wc -march=armv7-a+fp
+          DEFAULT_CPUTYPE_ARM := FB_CPUTYPE_ARMV7A_FP
+          EOF
+          # The bootstrap fbc takes the libraries of the target from its own
+          # lib/freebasic/: let it find the ARM ones built here
           rm -rf bootstrap/lib/freebasic
-          ln -sf "$PWD/lib/freebasic" bootstrap/lib/freebasic
-          # Build rtlib and gfxlib2 first (provides fbrt0.o, libfb.a, fbextra.x)
+          ln -s "$PWD/lib/freebasic" bootstrap/lib/freebasic
           make -j$(nproc) rtlib gfxlib2 TARGET=arm-linux-gnueabihf </dev/null
-          # Now build the compiler (links against the ARM rtlib above)
           make -j$(nproc) compiler TARGET=arm-linux-gnueabihf \
             FBC="bootstrap/bin/fbc -i bootstrap/inc" </dev/null
 
-      - name: Compile tests (via QEMU user-mode)
+      - name: Rebuild fbc (pass 2 - the ARM fbc through QEMU)
         run: |
-          # Install QEMU user-mode for running fbc (ARM binary)
-          sudo apt-get -y --no-install-recommends install \
-            qemu-user-static binfmt-support
-          sudo update-binfmts --enable qemu-arm
+          mv bin/fbc bin/fbc_pass1
+          make clean-compiler TARGET=arm-linux-gnueabihf
+          make -j$(nproc) compiler TARGET=arm-linux-gnueabihf \
+            FBC="bin/fbc_pass1 -i inc" </dev/null
+          rm bin/fbc_pass1
+          file bin/fbc
+          bin/fbc -version
 
-          # fbc invokes 'gcc' by name - symlink to cross-compiler
-          mkdir -p cross-bin
-          ln -sf /usr/bin/arm-linux-gnueabihf-gcc cross-bin/gcc
-          ln -sf /usr/bin/arm-linux-gnueabihf-g++ cross-bin/g++
-          ln -sf /usr/bin/arm-linux-gnueabihf-as cross-bin/as
-          ln -sf /usr/bin/arm-linux-gnueabihf-ld cross-bin/ld
-          ln -sf /usr/bin/arm-linux-gnueabihf-ar cross-bin/ar
-          export PATH="$PWD/cross-bin:$PATH"
-
-          bin/fbc --version
-
-          cd tests
-          # Build test binary but don't run it (will run in full QEMU)
-          make -f unit-tests.mk make_fbcunit build_tests FBC="$PWD/../bin/fbc -i $PWD/../inc" </dev/null
-
-      - name: Run tests (via QEMU user-mode)
+      - name: Compile and run a program
         run: |
-          export PATH="$PWD/cross-bin:$PATH"
-
-          # Quick smoke test: compile and run a trivial program
-          echo 'print "Hello from ARM FreeBASIC!"' > /tmp/hello.bas
-          bin/fbc -i inc /tmp/hello.bas -x /tmp/hello_arm
-          qemu-arm-static -cpu cortex-a15 -L /usr/arm-linux-gnueabihf /tmp/hello_arm
-
-          # Run the full test binary
-          cd tests
-          qemu-arm-static -cpu cortex-a15 -L /usr/arm-linux-gnueabihf \
-            ./fbc-tests || {
-            echo "::warning::ARM unit tests crashed under QEMU user-mode (known limitation with large binaries)"
-            echo "Cross-compilation and smoke test verified successfully"
-          }
+          printf 'print "Hello from FreeBASIC on ARM"\n' > hello.bas
+          bin/fbc -i inc -target arm-linux-gnueabihf hello.bas
+          file hello
+          ./hello | tee hello.txt
+          grep -q "Hello from FreeBASIC on ARM" hello.txt
 
       - name: Upload fbc binary
         if: success()
         uses: actions/upload-artifact@v7
         with:
-          name: fbc-linux-armv7
+          name: fbc-linux-arm
           path: |
             bin/fbc
             lib/freebasic/linux-arm/
