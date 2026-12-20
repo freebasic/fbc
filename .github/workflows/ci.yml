@@ -12,23 +12,59 @@ env:
 
 jobs:
   # ===========================================================================
-  # Linux x86_64
+  # Linux x86_64 and x86 (the jobs of the old .travis.yml)
+  #   fbflags/cflags: added to config.mk (debug fbc: -g -exx, like Travis)
+  #   stage2_flags:   added to the fbc that rebuilds fbc (pass 2)
+  #   test_flags:     added to the fbc that runs the tests
   # ===========================================================================
-  linux-x86_64:
+  linux:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: "Linux x86_64"
-            build_flags: ""
+            arch: x86_64
+            fbflags: ""
+            cflags: "-Werror"
+            stage2_flags: ""
             test_flags: ""
           - name: "Linux x86_64 (debug)"
-            build_flags: "FBFLAGS += -g -exx"
+            arch: x86_64
+            fbflags: "-g -exx"
+            cflags: "-g -Werror -DDEBUG"
+            stage2_flags: ""
             test_flags: "-g -exx"
           - name: "Linux x86_64 (gas64)"
-            build_flags: ""
+            arch: x86_64
+            fbflags: ""
+            cflags: "-Werror"
+            stage2_flags: "-gen gas64"
             test_flags: "-gen gas64"
+          - name: "Linux x86_64 (gas64, debug fbc)"
+            arch: x86_64
+            fbflags: "-g -exx"
+            cflags: "-g -Werror -DDEBUG"
+            stage2_flags: "-gen gas64"
+            test_flags: "-gen gas64"
+          - name: "Linux x86_64 (gas64, debug fbc and tests)"
+            arch: x86_64
+            fbflags: "-g -exx"
+            cflags: "-g -Werror -DDEBUG"
+            stage2_flags: "-gen gas64"
+            test_flags: "-g -exx -gen gas64"
+          - name: "Linux x86 (32-bit)"
+            arch: x86
+            fbflags: ""
+            cflags: "-Werror"
+            stage2_flags: ""
+            test_flags: ""
+          - name: "Linux x86 (32-bit, debug)"
+            arch: x86
+            fbflags: "-g -exx"
+            cflags: "-g -Werror -DDEBUG"
+            stage2_flags: ""
+            test_flags: "-g -exx"
 
     name: ${{ matrix.name }}
 
@@ -36,7 +72,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install dependencies
+      - name: Install dependencies (x86_64)
+        if: matrix.arch == 'x86_64'
         run: |
           sudo apt-get -qq update
           sudo apt-get -y --no-install-recommends install \
@@ -46,12 +83,27 @@ jobs:
             libxrender-dev libxrandr-dev libcunit1-dev \
             libcurl4-openssl-dev libpcre3-dev
 
+      - name: Install dependencies (x86)
+        if: matrix.arch == 'x86'
+        run: |
+          # the -dev packages of amd64 and i386 conflict (e.g. libcurl4-openssl-dev),
+          # so only the i386 ones are installed; Ubuntu 24.04 has no libpcre3-dev:i386
+          sudo dpkg --add-architecture i386
+          sudo apt-get -qq update
+          sudo apt-get -y --no-install-recommends install \
+            gcc g++ make gcc-multilib g++-multilib
+          sudo apt-get -y --no-install-recommends install \
+            lib32ncurses-dev libffi-dev:i386 libgl1-mesa-dev:i386 libglu1-mesa-dev:i386 \
+            libgpm-dev:i386 libx11-dev:i386 libxext-dev:i386 libxpm-dev:i386 \
+            libxrender-dev:i386 libxrandr-dev:i386 libcunit1-dev:i386 \
+            libcurl4-openssl-dev:i386 libpcre2-dev:i386
+
       - name: Restore bootstrap cache
         id: cache-bootstrap
         uses: actions/cache/restore@v6
         with:
           path: bootstrap
-          key: bootstrap-linux-x86_64-${{ env.BOOTSTRAP_VERSION }}
+          key: bootstrap-linux-${{ matrix.arch }}-${{ env.BOOTSTRAP_VERSION }}
 
       - name: Download and build bootstrap compiler
         if: steps.cache-bootstrap.outputs.cache-hit != 'true'
@@ -60,6 +112,11 @@ jobs:
           wget -q "https://github.com/freebasic/fbc/releases/download/${BOOTSTRAP_VERSION}/${BOOTSTRAP_PACKAGE}.tar.xz"
           tar xf "${BOOTSTRAP_PACKAGE}.tar.xz"
           cd "${BOOTSTRAP_PACKAGE}"
+          if [ "${{ matrix.arch }}" = "x86" ]; then
+            echo "CC = gcc -m32" > config.mk
+            echo "AS = as --32" >> config.mk
+            echo "TARGET_ARCH = x86" >> config.mk
+          fi
           make -j$(nproc) bootstrap
           cd ..
           mv "${BOOTSTRAP_PACKAGE}" bootstrap
@@ -69,19 +126,27 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: bootstrap
-          key: bootstrap-linux-x86_64-${{ env.BOOTSTRAP_VERSION }}
+          key: bootstrap-linux-${{ matrix.arch }}-${{ env.BOOTSTRAP_VERSION }}
 
       - name: Build fbc (pass 1 - using bootstrap)
         run: |
           rm -f config.mk
-          printf '%s\n' '${{ matrix.build_flags }}' > config.mk
+          if [ "${{ matrix.arch }}" = "x86" ]; then
+            echo "CC := gcc -m32" >> config.mk
+            echo "TARGET_ARCH := x86" >> config.mk
+          fi
+          if [ -n "${{ matrix.fbflags }}" ]; then
+            echo "FBFLAGS += ${{ matrix.fbflags }}" >> config.mk
+          fi
+          echo "CFLAGS += ${{ matrix.cflags }}" >> config.mk
+          cat config.mk
           make -j$(nproc) FBC="bootstrap/bin/fbc -i bootstrap/inc" </dev/null
 
       - name: Rebuild fbc (pass 2 - self-host)
         run: |
           mv bin/fbc bin/fbc_pass1
           make -j$(nproc) clean-compiler
-          make -j$(nproc) compiler FBC='bin/fbc_pass1 -i inc' </dev/null
+          make -j$(nproc) compiler FBC='bin/fbc_pass1 -i inc ${{ matrix.stage2_flags }}' </dev/null
           rm bin/fbc_pass1
 
       - name: Run unit tests
@@ -118,10 +183,10 @@ jobs:
         if: success() && matrix.test_flags == ''
         uses: actions/upload-artifact@v7
         with:
-          name: fbc-linux-x86_64
+          name: fbc-linux-${{ matrix.arch }}
           path: |
             bin/fbc
-            lib/freebasic/linux-x86_64/
+            lib/freebasic/linux-${{ matrix.arch }}/
             inc/
 
   # ===========================================================================
