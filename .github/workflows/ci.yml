@@ -9,6 +9,7 @@ on:
 
 env:
   BOOTSTRAP_VERSION: "1.10.1"
+  ARTIFACT_RETENTION_DAYS: 90
 
 jobs:
   # ===========================================================================
@@ -194,6 +195,7 @@ jobs:
         if: success() && matrix.test_flags == ''
         uses: actions/upload-artifact@v7
         with:
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           name: fbc-linux-${{ matrix.arch }}
           path: |
             bin/fbc
@@ -269,6 +271,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v7
         with:
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           name: fbc-linux-${{ matrix.arch }}
           path: |
             bin/fbc
@@ -372,6 +375,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v7
         with:
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           name: fbc-linux-arm
           path: |
             bin/fbc
@@ -555,6 +559,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v7
         with:
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           name: fbc-${{ matrix.fbtarget }}
           path: fbc-${{ matrix.fbtarget }}/
 
@@ -629,6 +634,7 @@ jobs:
       - name: Upload documentation artifacts
         uses: actions/upload-artifact@v7
         with:
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           name: FreeBASIC-manual
           path: |
             doc/manual/FB-manual-*
