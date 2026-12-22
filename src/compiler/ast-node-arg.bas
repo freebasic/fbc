@@ -894,6 +894,15 @@ private function hCheckParam _
 				n->l = astBuildCall( proc, n->l )
 				rec_cnt -= 1
 
+				''as new build need to check again const case
+				if( (symbGetParamMode( param ) = FB_PARAMMODE_BYREF) andalso symbIsReturnByref( proc ) ) then
+					if( symbCheckConstAssignTopLevel( symbGetFullType( param ), astGetFullType( n->l ), _
+													  param->subtype, n->l->subtype, symbGetParamMode( param ) ) = FALSE ) then
+						errReport( FB_ERRMSG_ILLEGALASSIGNMENT )
+						exit function
+					end if
+				end if
+
 				arg_dtype = astGetDatatype( n->l )
 			end if
 		end if
