@@ -1,0 +1,640 @@
+name: CI
+
+on:
+  push:
+    branches: [ master, 'test/**', 'ci/**' ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+env:
+  BOOTSTRAP_VERSION: "1.10.1"
+  ARTIFACT_RETENTION_DAYS: 90
+
+jobs:
+  # ===========================================================================
+  # Linux x86_64 and x86 (the jobs of the old .travis.yml)
+  #   fbflags/cflags: added to config.mk (debug fbc: -g -exx, like Travis)
+  #   stage2_flags:   added to the fbc that rebuilds fbc (pass 2)
+  #   test_flags:     added to the fbc that runs the tests
+  # ===========================================================================
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "Linux x86_64"
+            arch: x86_64
+            fbflags: ""
+            cflags: "-Werror"
+            stage2_flags: ""
+            test_flags: ""
+          - name: "Linux x86_64 (debug)"
+            arch: x86_64
+            fbflags: "-g -exx"
+            cflags: "-g -Werror -DDEBUG"
+            stage2_flags: ""
+            test_flags: "-g -exx"
+          - name: "Linux x86_64 (gas64)"
+            arch: x86_64
+            fbflags: ""
+            cflags: "-Werror"
+            stage2_flags: "-gen gas64"
+            test_flags: "-gen gas64"
+          - name: "Linux x86_64 (gas64, debug fbc)"
+            arch: x86_64
+            fbflags: "-g -exx"
+            cflags: "-g -Werror -DDEBUG"
+            stage2_flags: "-gen gas64"
+            test_flags: "-gen gas64"
+          - name: "Linux x86_64 (gas64, debug fbc and tests)"
+            arch: x86_64
+            fbflags: "-g -exx"
+            cflags: "-g -Werror -DDEBUG"
+            stage2_flags: "-gen gas64"
+            test_flags: "-g -exx -gen gas64"
+          - name: "Linux x86 (32-bit)"
+            arch: x86
+            fbflags: ""
+            cflags: "-Werror"
+            stage2_flags: ""
+            test_flags: ""
+          - name: "Linux x86 (32-bit, debug)"
+            arch: x86
+            fbflags: "-g -exx"
+            cflags: "-g -Werror -DDEBUG"
+            stage2_flags: ""
+            test_flags: "-g -exx"
+
+    name: ${{ matrix.name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install dependencies (x86_64)
+        if: matrix.arch == 'x86_64'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -y --no-install-recommends install \
+            gcc g++ make \
+            libncurses-dev libffi-dev libgl1-mesa-dev libglu1-mesa-dev \
+            libgpm-dev libx11-dev libxext-dev libxpm-dev \
+            libxrender-dev libxrandr-dev libcunit1-dev \
+            libcurl4-openssl-dev libpcre3-dev
+
+      - name: Install dependencies (x86)
+        if: matrix.arch == 'x86'
+        run: |
+          # the -dev packages of amd64 and i386 conflict (e.g. libcurl4-openssl-dev),
+          # so only the i386 ones are installed; Ubuntu 24.04 has no libpcre3-dev:i386
+          sudo dpkg --add-architecture i386
+          sudo apt-get -qq update
+          sudo apt-get -y --no-install-recommends install \
+            gcc g++ make gcc-multilib g++-multilib
+          sudo apt-get -y --no-install-recommends install \
+            lib32ncurses-dev libffi-dev:i386 libgl1-mesa-dev:i386 libglu1-mesa-dev:i386 \
+            libgpm-dev:i386 libx11-dev:i386 libxext-dev:i386 libxpm-dev:i386 \
+            libxrender-dev:i386 libxrandr-dev:i386 libcunit1-dev:i386 \
+            libcurl4-openssl-dev:i386 libpcre2-dev:i386
+
+      - name: Restore bootstrap cache
+        id: cache-bootstrap
+        uses: actions/cache/restore@v6
+        with:
+          path: bootstrap
+          key: bootstrap-linux-${{ matrix.arch }}-${{ env.BOOTSTRAP_VERSION }}
+
+      - name: Download and build bootstrap compiler
+        if: steps.cache-bootstrap.outputs.cache-hit != 'true'
+        run: |
+          BOOTSTRAP_PACKAGE="FreeBASIC-${BOOTSTRAP_VERSION}-source-bootstrap"
+          wget -q "https://github.com/freebasic/fbc/releases/download/${BOOTSTRAP_VERSION}/${BOOTSTRAP_PACKAGE}.tar.xz"
+          tar xf "${BOOTSTRAP_PACKAGE}.tar.xz"
+          cd "${BOOTSTRAP_PACKAGE}"
+          if [ "${{ matrix.arch }}" = "x86" ]; then
+            echo "CC = gcc -m32" > config.mk
+            echo "AS = as --32" >> config.mk
+            echo "TARGET_ARCH = x86" >> config.mk
+          fi
+          make -j$(nproc) bootstrap
+          cd ..
+          mv "${BOOTSTRAP_PACKAGE}" bootstrap
+
+      - name: Save bootstrap cache
+        if: steps.cache-bootstrap.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: bootstrap
+          key: bootstrap-linux-${{ matrix.arch }}-${{ env.BOOTSTRAP_VERSION }}
+
+      - name: Build fbc (pass 1 - using bootstrap)
+        run: |
+          rm -f config.mk
+          if [ "${{ matrix.arch }}" = "x86" ]; then
+            echo "CC := gcc -m32" >> config.mk
+            echo "TARGET_ARCH := x86" >> config.mk
+          fi
+          if [ -n "${{ matrix.fbflags }}" ]; then
+            echo "FBFLAGS += ${{ matrix.fbflags }}" >> config.mk
+          fi
+          echo "CFLAGS += ${{ matrix.cflags }}" >> config.mk
+          cat config.mk
+          make -j$(nproc) FBC="bootstrap/bin/fbc -i bootstrap/inc" </dev/null
+
+      - name: Rebuild fbc (pass 2 - self-host)
+        run: |
+          mv bin/fbc bin/fbc_pass1
+          make -j$(nproc) clean-compiler
+          make -j$(nproc) compiler FBC='bin/fbc_pass1 -i inc ${{ matrix.stage2_flags }}' </dev/null
+          rm bin/fbc_pass1
+
+      - name: Run unit tests
+        run: |
+          cd tests
+          make unit-tests FBC="$PWD/../bin/fbc -i $PWD/../inc ${{ matrix.test_flags }}" </dev/null
+
+      - name: Run log tests
+        run: |
+          cd tests
+          make log-tests FBC="$PWD/../bin/fbc -i $PWD/../inc ${{ matrix.test_flags }}" </dev/null
+          # make log-tests doesn't fail by itself, the results are in failed-*.log
+          if grep RESULT=FAILED failed-*.log; then
+            grep RESULT=FAILED failed-*.log | while read ln; do
+              logfile="$(echo "$ln" | cut -d: -f2)"
+              echo
+              echo "$logfile"
+              echo
+              cat "$logfile"
+            done
+            exit 1
+          fi
+
+      - name: Run warning tests
+        if: matrix.test_flags == ''
+        run: |
+          cd tests/warnings
+          FBC="$PWD/../../bin/fbc -i $PWD/../../inc" ./test.sh </dev/null
+          git diff --exit-code -- r/
+
+      - name: Run syntax tests
+        if: matrix.test_flags == ''
+        run: |
+          cd tests/syntax
+          FBC="$PWD/../../bin/fbc -i $PWD/../../inc" ./test.sh </dev/null
+          git diff --exit-code -- r/
+
+      - name: Build documentation tools (fbdoc validation)
+        if: matrix.test_flags == ''
+        run: |
+          cd doc
+          make FBC="$PWD/../bin/fbc -i $PWD/../inc" </dev/null
+
+      - name: Upload fbc binary
+        if: success() && matrix.test_flags == ''
+        uses: actions/upload-artifact@v7
+        with:
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+          name: fbc-linux-${{ matrix.arch }}
+          path: |
+            bin/fbc
+            lib/freebasic/linux-${{ matrix.arch }}/
+            inc/
+
+  # ===========================================================================
+  # Linux aarch64, natively on GitHub's ARM runner in a Debian container.
+  # gas64 is x86_64 only, so this uses the gcc backend.
+  # ===========================================================================
+  linux-arm:
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "Linux aarch64"
+            arch: aarch64
+            image: "arm64v8/debian:bookworm"
+            platform: "linux/arm64"
+
+    name: ${{ matrix.name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build and test in ${{ matrix.image }}
+        run: |
+          cat > ci-arm.sh <<'EOF'
+          set -ex
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get -qq update
+          apt-get -y -qq --no-install-recommends install \
+            ca-certificates wget xz-utils git gcc g++ make \
+            libncurses-dev libffi-dev libgl1-mesa-dev libglu1-mesa-dev \
+            libgpm-dev libx11-dev libxext-dev libxpm-dev \
+            libxrender-dev libxrandr-dev libcunit1-dev libcurl4-openssl-dev
+          uname -m
+          git config --global --add safe.directory /w
+
+          BOOTSTRAP_PACKAGE="FreeBASIC-${BOOTSTRAP_VERSION}-source-bootstrap"
+          wget -q "https://github.com/freebasic/fbc/releases/download/${BOOTSTRAP_VERSION}/${BOOTSTRAP_PACKAGE}.tar.xz"
+          tar xf "${BOOTSTRAP_PACKAGE}.tar.xz"
+          ( cd "${BOOTSTRAP_PACKAGE}" && make -j$(nproc) bootstrap )
+
+          rm -f config.mk
+          echo "CFLAGS += -Werror" > config.mk
+          make -j$(nproc) FBC="$PWD/${BOOTSTRAP_PACKAGE}/bin/fbc -i $PWD/${BOOTSTRAP_PACKAGE}/inc" </dev/null
+          mv bin/fbc bin/fbc_pass1
+          make -j$(nproc) clean-compiler
+          make -j$(nproc) compiler FBC="bin/fbc_pass1 -i inc" </dev/null
+          rm bin/fbc_pass1
+          bin/fbc -version
+
+          cd tests
+          make unit-tests FBC="$PWD/../bin/fbc -i $PWD/../inc" </dev/null
+          make log-tests FBC="$PWD/../bin/fbc -i $PWD/../inc" </dev/null
+          if grep RESULT=FAILED failed-*.log; then
+            grep RESULT=FAILED failed-*.log | while read ln; do
+              logfile="$(echo "$ln" | cut -d: -f2)"
+              echo; echo "$logfile"; echo
+              cat "$logfile"
+            done
+            exit 1
+          fi
+          EOF
+          docker run --rm --platform ${{ matrix.platform }} \
+            -e BOOTSTRAP_VERSION -v "$PWD:/w" -w /w \
+            ${{ matrix.image }} bash ci-arm.sh
+
+      - name: Upload fbc binary
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+          name: fbc-linux-${{ matrix.arch }}
+          path: |
+            bin/fbc
+            lib/freebasic/linux-${{ matrix.arch }}/
+            inc/
+
+  # ===========================================================================
+  # Linux armv7 (32-bit ARM, hard float, e.g. Raspberry Pi), cross-compiled on
+  # x86_64 as in St_W's test of #477: arm-linux-gnueabihf-gcc compiles the C
+  # code at native speed, only the ARM fbc runs through QEMU user mode (pass
+  # 2 and a hello world). The whole build under QEMU took over 30 minutes,
+  # and there the unit tests stop at once with a "Bus error", so they aren't
+  # run.
+  # ===========================================================================
+  linux-armv7:
+    runs-on: ubuntu-24.04
+    name: "Linux armv7 (32-bit, hard float, cross-compiled)"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install the cross toolchain, the armhf libraries and QEMU
+        run: |
+          sudo dpkg --add-architecture armhf
+          # The Ubuntu archive has no armhf, it is on ports.ubuntu.com
+          f=/etc/apt/sources.list.d/ubuntu.sources
+          grep -q '^Architectures:' $f || sudo sed -i 's/^Types: deb$/&\nArchitectures: amd64/' $f
+          sudo tee /etc/apt/sources.list.d/armhf-ports.list > /dev/null <<'EOF'
+          deb [arch=armhf] http://ports.ubuntu.com/ noble main universe
+          deb [arch=armhf] http://ports.ubuntu.com/ noble-updates main universe
+          deb [arch=armhf] http://ports.ubuntu.com/ noble-security main universe
+          EOF
+          sudo apt-get -qq update
+          sudo apt-get -y -qq --no-install-recommends install \
+            gcc-arm-linux-gnueabihf qemu-user-static \
+            libncurses-dev:armhf libffi-dev:armhf libgl1-mesa-dev:armhf libglu1-mesa-dev:armhf \
+            libgpm-dev:armhf libx11-dev:armhf libxext-dev:armhf libxpm-dev:armhf \
+            libxrender-dev:armhf libxrandr-dev:armhf
+          # Run ARM programs directly through QEMU (binfmt_misc)
+          test -e /proc/sys/fs/binfmt_misc/qemu-arm || \
+            sudo /lib/systemd/systemd-binfmt /usr/lib/binfmt.d/qemu-arm.conf
+          cat /proc/sys/fs/binfmt_misc/qemu-arm
+
+      - name: Restore bootstrap cache
+        id: cache-bootstrap
+        uses: actions/cache/restore@v6
+        with:
+          path: bootstrap
+          key: bootstrap-linux-x86_64-${{ env.BOOTSTRAP_VERSION }}
+
+      - name: Download and build bootstrap compiler
+        if: steps.cache-bootstrap.outputs.cache-hit != 'true'
+        run: |
+          BOOTSTRAP_PACKAGE="FreeBASIC-${BOOTSTRAP_VERSION}-source-bootstrap"
+          wget -q "https://github.com/freebasic/fbc/releases/download/${BOOTSTRAP_VERSION}/${BOOTSTRAP_PACKAGE}.tar.xz"
+          tar xf "${BOOTSTRAP_PACKAGE}.tar.xz"
+          cd "${BOOTSTRAP_PACKAGE}"
+          make -j$(nproc) bootstrap
+          cd ..
+          mv "${BOOTSTRAP_PACKAGE}" bootstrap
+
+      - name: Build fbc (pass 1 - cross-compiled by the bootstrap fbc)
+        run: |
+          rm -f config.mk
+          cat > config.mk <<'EOF'
+          CFLAGS += -Werror
+          # fbc's default ARM cpu is armv7-a without FPU, but the gcc for
+          # armhf uses hard float: "selected architecture lacks an FPU".
+          # The bootstrap 1.10.1 fbc has no -arch armv7a+fp yet.
+          FBFLAGS += -Wc -march=armv7-a+fp
+          DEFAULT_CPUTYPE_ARM := FB_CPUTYPE_ARMV7A_FP
+          EOF
+          # The bootstrap fbc takes the libraries of the target from its own
+          # lib/freebasic/: let it find the ARM ones built here
+          rm -rf bootstrap/lib/freebasic
+          ln -s "$PWD/lib/freebasic" bootstrap/lib/freebasic
+          make -j$(nproc) rtlib gfxlib2 TARGET=arm-linux-gnueabihf </dev/null
+          make -j$(nproc) compiler TARGET=arm-linux-gnueabihf \
+            FBC="bootstrap/bin/fbc -i bootstrap/inc" </dev/null
+
+      - name: Rebuild fbc (pass 2 - the ARM fbc through QEMU)
+        run: |
+          mv bin/fbc bin/fbc_pass1
+          make clean-compiler TARGET=arm-linux-gnueabihf
+          make -j$(nproc) compiler TARGET=arm-linux-gnueabihf \
+            FBC="bin/fbc_pass1 -i inc" </dev/null
+          rm bin/fbc_pass1
+          file bin/fbc
+          bin/fbc -version
+
+      - name: Compile and run a program
+        run: |
+          printf 'print "Hello from FreeBASIC on ARM"\n' > hello.bas
+          bin/fbc -i inc -target arm-linux-gnueabihf hello.bas
+          file hello
+          ./hello | tee hello.txt
+          grep -q "Hello from FreeBASIC on ARM" hello.txt
+
+      - name: Upload fbc binary
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+          name: fbc-linux-arm
+          path: |
+            bin/fbc
+            lib/freebasic/linux-arm/
+            inc/
+
+  # ===========================================================================
+  # Windows (x86 and x64) using MSYS2 + MinGW-w64
+  # ===========================================================================
+  windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "Windows x86 (32-bit)"
+            msystem: MINGW32
+            pkg_prefix: mingw-w64-i686
+            fbtarget: win32
+          - name: "Windows x64 (64-bit)"
+            msystem: MINGW64
+            pkg_prefix: mingw-w64-x86_64
+            fbtarget: win64
+
+    name: ${{ matrix.name }}
+
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: false
+          install: >-
+            make
+            tar
+            xz
+            ${{ matrix.pkg_prefix }}-gcc
+            ${{ matrix.pkg_prefix }}-binutils
+            ${{ matrix.pkg_prefix }}-libffi
+
+      - name: Restore bootstrap cache
+        id: cache-bootstrap
+        uses: actions/cache/restore@v6
+        with:
+          path: bootstrap
+          key: bootstrap-${{ matrix.fbtarget }}-${{ env.BOOTSTRAP_VERSION }}
+
+      - name: Download and build bootstrap compiler
+        if: steps.cache-bootstrap.outputs.cache-hit != 'true'
+        run: |
+          BOOTSTRAP_PACKAGE="FreeBASIC-${BOOTSTRAP_VERSION}-source-bootstrap"
+          curl -sL "https://github.com/freebasic/fbc/releases/download/${BOOTSTRAP_VERSION}/${BOOTSTRAP_PACKAGE}.tar.xz" -o "${BOOTSTRAP_PACKAGE}.tar.xz"
+          tar xf "${BOOTSTRAP_PACKAGE}.tar.xz"
+          cd "${BOOTSTRAP_PACKAGE}"
+          if [ "${{ matrix.fbtarget }}" = "win64" ]; then
+            echo "TARGET_ARCH := x86_64" > config.mk
+          fi
+          make -j$(nproc) bootstrap
+          cd ..
+          mv "${BOOTSTRAP_PACKAGE}" bootstrap
+
+      - name: Save bootstrap cache
+        if: steps.cache-bootstrap.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: bootstrap
+          key: bootstrap-${{ matrix.fbtarget }}-${{ env.BOOTSTRAP_VERSION }}
+
+      - name: Populate standalone toolchain dirs
+        run: |
+          FBTARGET="${{ matrix.fbtarget }}"
+          GCC_TARGET="$(gcc -dumpmachine)"
+          GCC_VERSION="$(gcc -dumpversion)"
+          GCC_LIBDIR="$(gcc -print-file-name=libgcc.a | sed 's|/libgcc\.a$||')"
+          MINGW_BIN="$(dirname $(which gcc))"
+          MINGW_PREFIX="$MINGW_BIN/.."
+
+          # bin/<fbtarget>/ - assembler, linker, archiver, gcc
+          mkdir -p bin/$FBTARGET
+          for tool in ar as dlltool gprof ld gcc; do
+            cp "$MINGW_BIN/$tool.exe" bin/$FBTARGET/
+          done
+
+          # cc1.exe - gcc searches at ../lib/gcc/<target>/<version>/ relative to itself
+          CC1_DIR="bin/lib/gcc/$GCC_TARGET/$GCC_VERSION"
+          mkdir -p "$CC1_DIR"
+          REAL_CC1="$MINGW_PREFIX/lib/gcc/$GCC_TARGET/$GCC_VERSION/cc1.exe"
+          if [ ! -f "$REAL_CC1" ]; then
+            REAL_CC1="$MINGW_PREFIX/libexec/gcc/$GCC_TARGET/$GCC_VERSION/cc1.exe"
+          fi
+          cp "$REAL_CC1" "$CC1_DIR/"
+
+          # lib/<fbtarget>/ - CRT objects, gcc libs, system import libs
+          mkdir -p lib/$FBTARGET
+
+          copy_file() {
+            path="$(gcc -print-file-name=$1)"
+            if [ "$path" != "$1" ] && [ -f "$path" ]; then
+              cp "$path" "lib/$FBTARGET/$2"
+              return 0
+            fi
+            return 1
+          }
+
+          for f in crt2.o dllcrt2.o gcrt2.o crtbegin.o crtend.o; do
+            copy_file "$f" "$f" || true
+          done
+
+          for f in libgcc.a libgcc_eh.a libsupc++.a libmingw32.a libmingwex.a libmoldname.a; do
+            copy_file "$f" "$f" || true
+          done
+
+          for lib in advapi32 gdi32 kernel32 msvcrt user32 winmm winspool; do
+            copy_file "lib${lib}.a" "lib${lib}.dll.a" || true
+          done
+
+          copy_file "libffi.a" "libffi.a" || true
+
+          # DLL dependencies for gcc.exe and tools
+          for dll in libwinpthread-1.dll libgcc_s_seh-1.dll libgcc_s_sjlj-1.dll \
+                     libgcc_s_dw2-1.dll libiconv-2.dll libintl-8.dll \
+                     zlib1.dll libzstd.dll; do
+            [ -f "$MINGW_BIN/$dll" ] && cp "$MINGW_BIN/$dll" bin/$FBTARGET/
+          done
+
+          # DLL dependencies for cc1.exe
+          for dll in libwinpthread-1.dll libgcc_s_seh-1.dll libgcc_s_sjlj-1.dll \
+                     libgcc_s_dw2-1.dll libgmp-10.dll libiconv-2.dll \
+                     libisl-*.dll libmpc-3.dll libmpfr-6.dll \
+                     libzstd.dll zlib1.dll; do
+            for f in $MINGW_BIN/$dll; do
+              [ -f "$f" ] && cp "$f" "$CC1_DIR/"
+            done
+          done
+
+      - name: Build fbc (pass 1 - using bootstrap)
+        run: |
+          rm -f config.mk
+          echo "ENABLE_STANDALONE := 1" > config.mk
+          if [ "${{ matrix.fbtarget }}" = "win64" ]; then
+            echo "TARGET_ARCH := x86_64" >> config.mk
+          fi
+          make -j$(nproc) FBC="bootstrap/bin/fbc -i bootstrap/inc" </dev/null
+
+      - name: Rebuild fbc (pass 2 - self-host)
+        run: |
+          mv fbc.exe fbc_pass1.exe
+          make -j$(nproc) clean-compiler
+          make -j$(nproc) compiler FBC='./fbc_pass1 -i inc' </dev/null
+          rm -f fbc_pass1.exe
+
+      - name: Verify fbc
+        run: |
+          ./fbc --version
+          echo 'print "Hello from fbc"' > hello.bas
+          ./fbc hello.bas
+          ./hello.exe
+
+      - name: Package standalone compiler
+        run: |
+          FBTARGET="${{ matrix.fbtarget }}"
+          PKGDIR="fbc-$FBTARGET"
+          mkdir -p "$PKGDIR"
+
+          cp fbc.exe "$PKGDIR/"
+          cp -r bin/ "$PKGDIR/bin/"
+          cp -r lib/ "$PKGDIR/lib/"
+          cp -r inc/ "$PKGDIR/inc/"
+
+          cp changelog.txt "$PKGDIR/" 2>/dev/null || true
+          cp readme.txt "$PKGDIR/" 2>/dev/null || true
+
+      - name: Upload compiler package
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+          name: fbc-${{ matrix.fbtarget }}
+          path: fbc-${{ matrix.fbtarget }}/
+
+
+  # ===========================================================================
+  # Documentation
+  # ===========================================================================
+  documentation:
+    runs-on: windows-latest
+    needs: windows
+    name: "Documentation"
+
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download fbc-win64 artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: fbc-win64
+          path: fbc-win64
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            make
+            zip
+            gzip
+            mingw-w64-x86_64-crt-git
+            mingw-w64-x86_64-pcre2
+            mingw-w64-x86_64-curl
+
+      - name: Install HTML Help Workshop
+        shell: cmd
+        run: |
+          curl -sL -o htmlhelp.exe https://web.archive.org/web/20200918004813/https://download.microsoft.com/download/0/A/9/0A939EF6-E31C-430F-A3DF-DFAE7960D564/htmlhelp.exe
+          htmlhelp.exe /Q /T:C:\hhw /C
+          if not exist "C:\hhw\hhc.exe" exit /b 1
+
+      - name: Build documentation tools
+        run: |
+          # Copy libraries that fbdoc needs into fbc's lib/win64/ so the
+          # standalone linker can find them
+          MINGLIB="/$MSYSTEM/lib"
+          for lib in libws2_32.a libmsimg32.a libversion.a libimm32.a \
+                     libpcre2-8.a libcurl.dll.a; do
+            cp "$MINGLIB/$lib" fbc-win64/lib/win64/ 2>/dev/null || true
+          done
+
+          FBC="$PWD/fbc-win64/fbc -i $PWD/fbc-win64/inc"
+          cd doc/libfbdoc
+          make FBC="$FBC" </dev/null
+          cd ../fbdoc
+          make FBC="$FBC" </dev/null
+          cd ../makefbhelp
+          make FBC="$FBC" </dev/null
+
+      - name: Generate documentation (all formats)
+        run: |
+          export PATH="/c/hhw:$PATH"
+          cd doc/manual
+          make all FBDOC="../fbdoc/fbdoc -usecache" </dev/null || true
+          test -f html/fbdoc.chm
+
+      - name: Upload documentation artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+          name: FreeBASIC-manual
+          path: |
+            doc/manual/FB-manual-*
