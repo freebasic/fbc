@@ -150,6 +150,7 @@ Version 1.20.0
 - fbc: \uNNNN and \UNNNNNNNN escapes were counted as 2 or 4 characters, so with -gen gas and -gen gas64 literals that fit gave 'Literal string too big, truncated', e.g. 'dim shared as wstring * 2 w = !"\u28F4"' (SARG)
 - fbc: a STRING * N field of a UDT without constructor was filled with 0 instead of spaces when that UDT was a field of a UDT with a constructor (e.g. an implicit one), reported by fxm (Avata, SARG)
 - fbc: a global initializer that passed an array field to an array parameter, e.g. 'dim shared as UDT1 v = UDT1( t.array() )', kept a pointer to the deleted descriptor type of its temp scope, with a debug fbc -gen gas64 the .asm got garbage in the comments and sometimes did not assemble
+- ir-hlc: emit an address-of-label expression in functions using indirect goto; clang rejects the generated code with "indirect goto in function with no address-of-label expressions" when error handling is generated without RESUME support (-e without -ex/-exx)
 
 
 Version 1.10.3
