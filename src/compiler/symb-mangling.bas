@@ -1347,8 +1347,12 @@ private sub hMangleProc( byval sym as FBSYMBOL ptr )
 	elseif( symbIsOperator( sym ) ) then
 		if( symbGetProcOpOvl( sym ) = AST_OP_CAST ) then
 			mangled += "cv"
+			dim as integer dtype = symbGetFullType( sym )
+			if( symbIsReturnByRef( sym ) ) then
+				dtype = typeSetIsRef( dtype )
+			end if
 			'' mangle the return type
-			symbMangleType( mangled, symbGetFullType( sym ), symbGetSubtype( sym ) )
+			symbMangleType( mangled, dtype, symbGetSubtype( sym ) )
 		else
 			mangled += *hGetOperatorName( sym )
 		end if
