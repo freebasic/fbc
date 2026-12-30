@@ -152,7 +152,7 @@ Version 1.20.0
 - fbc: a global initializer that passed an array field to an array parameter, e.g. 'dim shared as UDT1 v = UDT1( t.array() )', kept a pointer to the deleted descriptor type of its temp scope, with a debug fbc -gen gas64 the .asm got garbage in the comments and sometimes did not assemble
 - fbc: fix C++ name mangling for Operator Cast() missing 'R' qualifier for byref and 'K' for ByRef As Const
 - fbc: fix missing constness check on implicit BYREF CAST operator for BYREF args
-
+- fbc: fix PRINT with UDT defining both `cast() as zstring ptr` and `cast() as const string`
 
 Version 1.10.3
 
