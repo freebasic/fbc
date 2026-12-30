@@ -695,10 +695,15 @@ function rtlPrint _
 		'' UDT? try to convert to string with type casting op overloading
 		select case typeGet( astGetDataType( expr ) )
 		case FB_DATATYPE_STRUCT, FB_DATATYPE_ENUM
-			expr = astNewOvlCONV( FB_DATATYPE_STRING, NULL, expr )
+			expr = astNewOvlCONV( typeSetIsConst( FB_DATATYPE_STRING ), NULL, expr )
 			if( expr = NULL ) then
 				exit function
 			end if
+
+			if( astGetDataType( expr ) = typeAddrOf( FB_DATATYPE_CHAR ) ) then
+				expr = astNewDEREF( expr )
+			end if
+
 		case else
 			'' Convert pointer to uinteger
 			if( typeIsPtr( astGetFullType( expr ) ) ) then
