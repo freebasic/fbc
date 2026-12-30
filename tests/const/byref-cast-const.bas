@@ -1,8 +1,6 @@
-' TEST_MODE : COMPILE_AND_RUN_OK
-
 # include "fbcunit.bi"
 
-SUITE( fbc_tests.const_.cast_byref_const )
+SUITE( fbc_tests.const_.byref_cast_const )
 
 	type foo_byref
 		as integer i
