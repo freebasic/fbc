@@ -153,6 +153,7 @@ Version 1.20.0
 - fbc: fix C++ name mangling for Operator Cast() missing 'R' qualifier for byref and 'K' for ByRef As Const
 - fbc: fix missing constness check on implicit BYREF CAST operator for BYREF args
 - fbc: fix PRINT with UDT defining both `cast() as zstring ptr` and `cast() as const string`
+- gas64: win64: clearing or copying 129 to 2048 bytes (e.g. a local UDT or an assignment of UDTs) changed rdi and rsi of the calling procedure, e.g. windows drew wrong after a window procedure did it (regression of the faster memfill and memcopy)
 
 Version 1.10.3
 
