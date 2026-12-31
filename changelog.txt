@@ -153,6 +153,7 @@ Version 1.20.0
 - fbc: fix C++ name mangling for Operator Cast() missing 'R' qualifier for byref and 'K' for ByRef As Const
 - fbc: fix missing constness check on implicit BYREF CAST operator for BYREF args
 - fbc: fix PRINT with UDT defining both `cast() as zstring ptr` and `cast() as const string`
+- rtlib: win32: EXEC, CHAIN and RUN split the path of the program at its spaces when the volume has no 8.3 names, so fbc in such a folder (e.g. "D:\My Programs") could not start as, ld and gcc
 
 Version 1.10.3
 
