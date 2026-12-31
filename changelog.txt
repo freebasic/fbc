@@ -153,6 +153,7 @@ Version 1.20.0
 - fbc: fix C++ name mangling for Operator Cast() missing 'R' qualifier for byref and 'K' for ByRef As Const
 - fbc: fix missing constness check on implicit BYREF CAST operator for BYREF args
 - fbc: fix PRINT with UDT defining both `cast() as zstring ptr` and `cast() as const string`
+- ir-hlc: emit an address-of-label expression in functions using indirect goto; clang rejects the generated code with "indirect goto in function with no address-of-label expressions" when error handling is generated without RESUME support (-e without -ex/-exx)
 
 Version 1.10.3
 
