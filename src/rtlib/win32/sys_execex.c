@@ -7,7 +7,9 @@ FBCALL int fb_ExecEx( FBSTRING *program, FBSTRING *args, int do_fork )
     char buffer[MAX_PATH+1], *arguments;
     int	res = 0, got_program;
     size_t len_arguments;
-#ifndef HOST_MINGW
+#ifdef HOST_MINGW
+    char quoted[MAX_PATH+3], *arg0;
+#else
     size_t len_program;
 #endif
 
@@ -57,10 +59,19 @@ FBCALL int fb_ExecEx( FBSTRING *program, FBSTRING *args, int do_fork )
 
 	{
 #ifdef HOST_MINGW
+        /* _spawnl() and _execl() join the arguments with spaces without quoting
+           them. There is no short path if the volume has no 8.3 names, then the
+           spaces in the path would split the program name in the command line. */
+        arg0 = buffer;
+        if( strchr( buffer, ' ' ) != NULL ) {
+            snprintf( quoted, sizeof( quoted ), "\"%s\"", buffer );
+            arg0 = quoted;
+        }
+
         if( do_fork )
-        	res = _spawnl( _P_WAIT, buffer, buffer, arguments, NULL );
+        	res = _spawnl( _P_WAIT, buffer, arg0, arguments, NULL );
         else
-        	res = _execl( buffer, buffer, arguments, NULL );
+        	res = _execl( buffer, arg0, arguments, NULL );
 #else
         STARTUPINFO StartupInfo;
         PROCESS_INFORMATION ProcessInfo;

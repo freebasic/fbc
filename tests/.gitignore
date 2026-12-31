@@ -34,6 +34,7 @@
 /dim/mod_extern/submod_a
 /dim/submod/submod_a
 /fblite/len
+/file/exec-path-spaces
 /functions/argv
 /functions/mangling-ctor-abbrev
 /functions/mangling-fbstring-abbreviation
