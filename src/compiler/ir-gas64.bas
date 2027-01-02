@@ -7744,7 +7744,7 @@ private sub _emitjmptb _
 end sub
 private sub _emitmem(byval op as integer,byval v1 as IRVREG ptr,byval v2 as IRVREG ptr,byval bytes as longint,byval fillchar as integer)
 
-	dim as string op1,op2,op3,instruc="mov "
+	dim as string op1,op2,op3,op4,instruc="mov "
 	dim as const zstring ptr regtempo
 	dim as integer desttyp=KUSE_MOV,srctyp=KUSE_MOV,regsrc
 
@@ -7966,12 +7966,15 @@ private sub _emitmem(byval op as integer,byval v1 as IRVREG ptr,byval v2 as IRVR
 					asm_info("copy use LEA")
 
 				case IR_VREGTYPE_IMM
-					op1="["+str(v1->value.i)+"]"
+					op1=str(v1->value.i)
 				case else
 					asm_error("memcopy 01 type not handled")
 			end select
 			''source
 			select case v2->typ
+				case IR_VREGTYPE_IDX
+					prepare_idx(v2,op2,op4)
+
 				case IR_VREGTYPE_REG
 					regsrc=reg_findreal(v2->reg)
 					op2=*regstrq(regsrc)
@@ -7987,59 +7990,56 @@ private sub _emitmem(byval op as integer,byval v1 as IRVREG ptr,byval v2 as IRVR
 					srctyp=KUSE_LEA
 				case IR_VREGTYPE_PTR ''format ofs1 <vidx=reg>
 					op2=Str(v2->ofs)+"["+*regstrq(reg_findreal(v2->vidx->reg))+"]"
+				case IR_VREGTYPE_IMM
+					op2=str(v2->value.i)
 				case else
-					asm_error("Memcopy v2 not a reg nor a var nor ofs nor ptr")
+					asm_error("Memcopy v2 type not handled")
 			end select
 
 			if op3<>"" then emitop3_op4(op3)
+			if op4<>"" then emitop3_op4(op4)
 			select case bytes
 				case is>8,3,5,6,7
 					memcopy(bytes,op2,op1,srctyp,desttyp)
 				case else
-					if v2->typ=IR_VREGTYPE_VAR then
-						asm_info("copy to VAR2 use mov")
-						asm_code("mov rax, "+op2)
-						regsrc=KREG_RAX
-					elseif v2->typ<>IR_VREGTYPE_REG then
-						asm_code("lea rax, "+op2)
-						regsrc=KREG_RAX
-					end if
-					if v1->typ=IR_VREGTYPE_VAR then
-						asm_info("copy to VAR1 use mov")
-						regtempo=reg_tempo
-						asm_code("mov "+*regtempo+", "+op1)
-						op1="["+*regtempo+"]"
-					end if
+					dim as string regdata,prefix
 					select case bytes
 						case 1
-							asm_code("mov al, ["+*regstrq(regsrc)+"]")
-							if v1->typ=IR_VREGTYPE_REG then
-								asm_code("mov BYTE PTR ["+op1+"], al")
-							else
-								asm_code("mov "+op1+", al")
-							end if
+							regdata="al"
+							prefix="BYTE PTR "
 						case 2
-							asm_code("mov ax, ["+*regstrq(regsrc)+"]")
-							if v1->typ=IR_VREGTYPE_REG then
-								asm_code("mov WORD PTR ["+op1+"], ax")
-							else
-								asm_code("mov "+op1+", ax")
-							end if
+							regdata="ax"
+							prefix="WORD PTR "
 						case 4
-							asm_code("mov eax, ["+*regstrq(regsrc)+"]")
-							if v1->typ=IR_VREGTYPE_REG then
-								asm_code("mov DWORD PTR ["+op1+"], eax")
-							else
-								asm_code("mov "+op1+", eax")
-							end if
+							regdata="eax"
+							prefix="DWORD PTR "
 						case 8
-							asm_code("mov rax, ["+*regstrq(regsrc)+"]")
-							if v1->typ=IR_VREGTYPE_REG then
-								asm_code("mov QWORD PTR ["+op1+"], rax")
-							else
-								asm_code("mov "+op1+", rax")
-							end if
+							regdata="rax"
+							prefix="QWORD PTR "
 					end select
+
+					''op1 and op2 give the addresses : already in a register, to be computed (lea) or stored in memory (mov)
+					''the data is read before a register is taken for the destination as this one could be used by the source
+					if v2->typ=IR_VREGTYPE_REG then
+						asm_code("mov "+regdata+", ["+op2+"]")
+					else
+						if srctyp=KUSE_LEA then
+							asm_code("lea rax, "+op2)
+						else
+							asm_code("mov rax, "+op2)
+						end if
+						asm_code("mov "+regdata+", [rax]")
+					end if
+
+					if v1->typ=IR_VREGTYPE_REG then
+						asm_code("mov "+prefix+"["+op1+"], "+regdata)
+					elseif desttyp=KUSE_LEA then
+						asm_code("mov "+prefix+op1+", "+regdata)
+					else
+						regtempo=reg_tempo
+						asm_code("mov "+*regtempo+", "+op1)
+						asm_code("mov "+prefix+"["+*regtempo+"], "+regdata)
+					end if
 			end select
 	end select
 
