@@ -45,6 +45,15 @@ enum
 	PTHREAD_CREATE_DETACHED
 end enum
 
+#ifdef __FB_FREEBSD__
+enum
+	PTHREAD_MUTEX_ERRORCHECK = 1
+	PTHREAD_MUTEX_RECURSIVE
+	PTHREAD_MUTEX_NORMAL
+	PTHREAD_MUTEX_ADAPTIVE_NP
+	PTHREAD_MUTEX_DEFAULT = PTHREAD_MUTEX_ERRORCHECK
+end enum
+#else
 enum
 	PTHREAD_MUTEX_TIMED_NP
 	PTHREAD_MUTEX_RECURSIVE_NP
@@ -56,6 +65,7 @@ enum
 	PTHREAD_MUTEX_DEFAULT = PTHREAD_MUTEX_NORMAL
 	PTHREAD_MUTEX_FAST_NP = PTHREAD_MUTEX_TIMED_NP
 end enum
+#endif
 
 enum
 	PTHREAD_MUTEX_STALLED
@@ -70,6 +80,11 @@ enum
 	PTHREAD_PRIO_PROTECT
 end enum
 
+#ifdef __FB_FREEBSD__
+#define PTHREAD_MUTEX_INITIALIZER cptr(any ptr, 0)
+#define PTHREAD_ADAPTIVE_MUTEX_INITIALIZER_NP cptr(any ptr, 1)
+#define PTHREAD_RWLOCK_INITIALIZER cptr(any ptr, 0)
+#else
 #ifdef __FB_64BIT__
 	#define PTHREAD_MUTEX_INITIALIZER ((0, 0, 0, 0, 0, __PTHREAD_SPINS, (0, 0)))
 	#define PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP ((0, 0, 0, 0, PTHREAD_MUTEX_RECURSIVE_NP, __PTHREAD_SPINS, (0, 0)))
@@ -100,7 +115,17 @@ end enum
 #else
 	#define PTHREAD_RWLOCK_WRITER_NONRECURSIVE_INITIALIZER_NP ((0, 0, 0, 0, 0, 0, PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP, 0, __PTHREAD_RWLOCK_ELISION_EXTRA, 0, 0))
 #endif
+#endif
 
+#ifdef __FB_FREEBSD__
+const PTHREAD_EXPLICIT_SCHED = 0
+const PTHREAD_INHERIT_SCHED = 4
+const PTHREAD_SCOPE_PROCESS = 0
+const PTHREAD_SCOPE_SYSTEM = 2
+const PTHREAD_PROCESS_PRIVATE = 0
+const PTHREAD_PROCESS_SHARED = 1
+#define PTHREAD_COND_INITIALIZER cptr(any ptr, 0)
+#else
 enum
 	PTHREAD_INHERIT_SCHED
 	PTHREAD_EXPLICIT_SCHED
@@ -117,6 +142,7 @@ enum
 end enum
 
 #define PTHREAD_COND_INITIALIZER ((0, 0, 0, 0, 0, cptr(any ptr, 0), 0, 0))
+#endif
 
 type _pthread_cleanup_buffer
 	__routine as sub(byval as any ptr)
@@ -130,6 +156,12 @@ enum
 	PTHREAD_CANCEL_DISABLE
 end enum
 
+#ifdef __FB_FREEBSD__
+const PTHREAD_CANCEL_DEFERRED = 0
+const PTHREAD_CANCEL_ASYNCHRONOUS = 2
+const PTHREAD_CANCELED = cptr(any ptr, 1)
+#define PTHREAD_ONCE_INIT (0, cptr(any ptr, 0))
+#else
 enum
 	PTHREAD_CANCEL_DEFERRED
 	PTHREAD_CANCEL_ASYNCHRONOUS
@@ -137,6 +169,8 @@ end enum
 
 const PTHREAD_CANCELED = cptr(any ptr, -1)
 const PTHREAD_ONCE_INIT = 0
+#endif
+
 const PTHREAD_BARRIER_SERIAL_THREAD = -1
 
 declare function pthread_create(byval __newthread as pthread_t ptr, byval __attr as const pthread_attr_t ptr, byval __start_routine as function(byval as any ptr) as any ptr, byval __arg as any ptr) as long

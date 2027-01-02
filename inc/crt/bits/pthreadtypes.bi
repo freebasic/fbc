@@ -32,6 +32,29 @@
 
 const _BITS_PTHREADTYPES_H = 1
 
+#ifdef __FB_FREEBSD__
+
+'' All of them are pointers, the library allocates the objects
+type pthread_t as any ptr
+type pthread_attr_t as any ptr
+type pthread_mutex_t as any ptr
+type pthread_mutexattr_t as any ptr
+type pthread_cond_t as any ptr
+type pthread_condattr_t as any ptr
+type pthread_key_t as long
+type pthread_rwlock_t as any ptr
+type pthread_rwlockattr_t as any ptr
+type pthread_barrier_t as any ptr
+type pthread_barrierattr_t as any ptr
+type pthread_spinlock_t as any ptr
+
+type pthread_once_t
+	state as long
+	mutex as pthread_mutex_t
+end type
+
+#else
+
 #ifndef __FB_64BIT__
 	const __SIZEOF_PTHREAD_ATTR_T = 36
 	const __SIZEOF_PTHREAD_MUTEX_T = 24
@@ -329,3 +352,5 @@ union pthread_barrierattr_t
 
 	__align as long
 end union
+
+#endif
