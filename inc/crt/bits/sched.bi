@@ -32,9 +32,15 @@
 
 extern "C"
 
-const SCHED_OTHER = 0
-const SCHED_FIFO = 1
-const SCHED_RR = 2
+#ifdef __FB_FREEBSD__
+	const SCHED_FIFO = 1
+	const SCHED_OTHER = 2
+	const SCHED_RR = 3
+#else
+	const SCHED_OTHER = 0
+	const SCHED_FIFO = 1
+	const SCHED_RR = 2
+#endif
 
 type sched_param
 	__sched_priority as long
@@ -57,6 +63,7 @@ type cpu_set_t
 	__bits(0 to (1024 / (8 * sizeof(__cpu_mask))) - 1) as __cpu_mask
 end type
 
+#ifndef __FB_FREEBSD__
 #define __CPU_ALLOC_SIZE(count) (((((count) + __NCPUBITS) - 1) / __NCPUBITS) * sizeof(__cpu_mask))
 #define __CPU_ALLOC(count) __sched_cpualloc(count)
 #define __CPU_FREE(cpuset) __sched_cpufree(cpuset)
@@ -64,5 +71,6 @@ end type
 declare function __sched_cpucount(byval __setsize as uinteger, byval __setp as const cpu_set_t ptr) as long
 declare function __sched_cpualloc(byval __count as uinteger) as cpu_set_t ptr
 declare sub __sched_cpufree(byval __set as cpu_set_t ptr)
+#endif
 
 end extern

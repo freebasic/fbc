@@ -46,6 +46,7 @@ declare function sched_get_priority_max(byval __algorithm as long) as long
 declare function sched_get_priority_min(byval __algorithm as long) as long
 declare function sched_rr_get_interval(byval __pid as __pid_t, byval __t as timespec ptr) as long
 
+#ifndef __FB_FREEBSD__
 const CPU_SETSIZE = __CPU_SETSIZE
 #define CPU_ALLOC_SIZE(count) __CPU_ALLOC_SIZE(count)
 #define CPU_ALLOC(count) __CPU_ALLOC(count)
@@ -63,5 +64,11 @@ declare function __sched_get_priority_min(byval __algorithm as long) as long
 declare function __sched_rr_get_interval(byval __pid as __pid_t, byval __t as timespec ptr) as long
 declare function __clone(byval __fn as function(byval __arg as any ptr) as long, byval __child_stack as any ptr, byval __flags as long, byval __arg as any ptr, ...) as long
 declare function __clone2(byval __fn as function(byval __arg as any ptr) as long, byval __child_stack_base as any ptr, byval __child_stack_size as uinteger, byval __flags as long, byval __arg as any ptr, ...) as long
+#else
+'' FreeBSD 13.1 and newer
+const CPU_SETSIZE = __CPU_SETSIZE
+declare function sched_setaffinity(byval __pid as __pid_t, byval __cpusetsize as uinteger, byval __cpuset as const cpu_set_t ptr) as long
+declare function sched_getaffinity(byval __pid as __pid_t, byval __cpusetsize as uinteger, byval __cpuset as cpu_set_t ptr) as long
+#endif
 
 end extern
