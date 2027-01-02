@@ -9,10 +9,6 @@
 #ifndef __crt_errno_bi__
 #define __crt_errno_bi__
 
-#ifdef __FB_DARWIN__
-        '' FIXME: Error numbers are completely different on Darwin
-#else
-
         #define EPERM 1
         #define ENOFILE 2
         #define ENOENT 2
@@ -24,7 +20,6 @@
         #define ENOEXEC 8
         #define EBADF 9
         #define ECHILD 10
-        #define EAGAIN 11
         #define ENOMEM 12
         #define EACCES 13
         #define EFAULT 14
@@ -46,6 +41,31 @@
         #define EPIPE 32
         #define EDOM 33
         #define ERANGE 34
+
+#if defined( __FB_DARWIN__ ) or defined( __FB_FREEBSD__ )
+        #define EAGAIN 35
+        #define EDEADLOCK 11
+        #define EDEADLK 11
+        #define ENAMETOOLONG 63
+        #define ENOLCK 77
+        #define ENOSYS 78
+        #define ENOTEMPTY 66
+        #ifdef __FB_DARWIN__
+                #define EILSEQ 92
+        #else
+                #define EILSEQ 86
+        #endif
+#elseif defined( __FB_LINUX__ )
+        #define EAGAIN 11
+        #define EDEADLOCK 35
+        #define EDEADLK 35
+        #define ENAMETOOLONG 36
+        #define ENOLCK 37
+        #define ENOSYS 38
+        #define ENOTEMPTY 39
+        #define EILSEQ 84
+#else
+        #define EAGAIN 11
         #define EDEADLOCK 36
         #define EDEADLK 36
         #define ENAMETOOLONG 38
@@ -63,7 +83,7 @@ extern "C"
 #elseif defined( __FB_LINUX__ )
 	declare function __errno_location() as long ptr
 	#define errno (*__errno_location())
-#elseif defined( __FB_DARWIN__ )
+#elseif defined( __FB_DARWIN__ ) or defined( __FB_FREEBSD__ )
         declare function __error() as long ptr
         #define errno (*__error())
 #else
