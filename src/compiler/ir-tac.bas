@@ -2329,10 +2329,8 @@ private sub hFlushCONVERT _
 
 		'' fp to fp conversion with source already on stack? do nothing..
 		if( v2_dclass = FB_DATACLASS_FPOINT ) then
-			if( irGetOption( IR_OPT_FPUCONV ) ) then
-				v1->regFamily = v2->regFamily
-				if( v2->regFamily = IR_REG_FPU_STACK ) then exit sub
-			else
+			'' (SSE: always needs a conversion, also for function results in st(0))
+			if( irGetOption( IR_OPT_FPUCONV ) = FALSE ) then
 				v1->reg = v2->reg
 				v2->reg = INVALID
 				v1->typ = IR_VREGTYPE_REG
@@ -2616,6 +2614,27 @@ private function _GetDistance _
 		function = dist
 	end if
 
+end function
+
+private function hIsOperand( byval operand as IRVREG ptr, byval vreg as IRVREG ptr ) as integer
+	if( operand = NULL ) then
+		return FALSE
+	end if
+	'' the vreg itself, or its index (only set as long as it's needed to access the memory)
+	function = (operand = vreg) orelse (operand->vidx = vreg)
+end function
+
+'' Does the current TAC use the vreg? Used by the register allocator, to not spill it.
+function irtacIsCurrentOperand( byval vreg as IRVREG ptr ) as integer
+	dim as IRTAC ptr t = ctx.tacidx
+
+	if( (vreg = NULL) or (t = NULL) ) then
+		return FALSE
+	end if
+
+	function = hIsOperand( t->vr.reg.vreg, vreg ) orelse _
+	           hIsOperand( t->v1.reg.vreg, vreg ) orelse _
+	           hIsOperand( t->v2.reg.vreg, vreg )
 end function
 
 private sub _loadVR _

@@ -916,6 +916,14 @@ function astBuildBranch _
 					doopt = irGetOption( IR_OPT_FPUBOPFLAGS )
 				end if
 
+				'' A shift by 0 doesn't change the flags, so the count must be known
+				if( doopt ) then
+					select case n->op.op
+					case AST_OP_SHL, AST_OP_SHR
+						doopt = astIsCONST( n->r )
+					end select
+				end if
+
 				if( doopt ) then
 					'' Check against zero (= FALSE), relying on the flags set by the BOP;
 					'' so it must not be removed by later astAdd() optimizations.

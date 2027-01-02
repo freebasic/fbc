@@ -565,32 +565,20 @@ private sub _emitLOADF2L_SSE _
 	hPrepOperand64( dvreg, dst, aux )
 
 	'' signed?
-	'' (handle ULONGINT here too - workaround for #2082801)
-	if( typeIsSigned( dvreg->dtype ) orelse (dvreg->dtype = FB_DATATYPE_ULONGINT) ) then
+	if( typeIsSigned( dvreg->dtype ) ) then
 
 		outp "sub esp, 8"
 
 		ostr = "fistp " + dtypeTB(dvreg->dtype).mname + " [esp]"
 		outp ostr
 
-	'' unsigned.. try a bigger type
-	else
-		outp "fld st(0)"
-		'' UWtype hi = (UWtype)(a / Wtype_MAXp1_F)
-		outp "push 0x4f800000"
-		outp "fdiv dword ptr [esp]"
-		outp "fistp dword ptr [esp]"
-		'' UWtype lo = (UWtype)(a - ((DFtype)hi) * Wtype_MAXp1_F)
-		outp "fild dword ptr [esp]"
-		outp "push 0x4f800000"
-		outp "fmul dword ptr [esp]"
-		outp "fsubp"
-		outp "fistp dword ptr [esp]"
-		'' ((UDWtype) hi << W_TYPE_SIZE) | lo
-	end if
+		hPOP( dst )
+		hPOP( aux )
 
-	hPOP( dst )
-	hPOP( aux )
+	'' unsigned
+	else
+		hPopFpu2ULongint( dvreg, dst, aux )
+	end if
 
 end sub
 
@@ -916,6 +904,20 @@ private sub _emitLOADF2F_SSE _
 
 	sdsize = typeGetSize( svreg->dtype )
 	ddsize = typeGetSize( dvreg->dtype )
+
+	'' function result in st(0)? Pop it, this converts it to the size of dst too
+	if( (svreg->typ = IR_VREGTYPE_REG) and (svreg->regFamily = IR_REG_FPU_STACK) ) then
+		outp "sub esp" + COMMA + str( ddsize )
+		if( ddsize > 4 ) then
+			outp "fstp qword ptr [esp]"
+			outp "movlpd " + dst + COMMA + "qword ptr [esp]"
+		else
+			outp "fstp dword ptr [esp]"
+			outp "movss " + dst + COMMA + "dword ptr [esp]"
+		end if
+		outp "add esp" + COMMA + str( ddsize )
+		exit sub
+	end if
 
 	if( sdsize = ddsize ) then
 		if( svreg->vector ) then

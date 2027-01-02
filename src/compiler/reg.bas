@@ -233,17 +233,40 @@ private function regFindFarest _
 
 	dim as uinteger maxdist = 0
 	var r = INVALID
+
+	'' The operands of the current instruction (and their index registers) must stay where
+	'' they are: they can have the farthest distance, because they aren't used afterwards,
+	'' but the instruction itself still needs them.
 	for i as integer = 0 to this_->regs - 1
 		if( i <> reservedreg ) then
 			'' valid bits?
 			if( this_->regctx.sizeTB(i) and size ) then
 				if( maxdist <= this_->regctx.nextTB(i) ) then
-					maxdist = this_->regctx.nextTB(i)
-					r = i
+					if( (irtacIsCurrentOperand( this_->vregTB(i) ) = FALSE) andalso _
+					    (irtacIsCurrentOperand( this_->vauxparent(i) ) = FALSE) ) then
+						maxdist = this_->regctx.nextTB(i)
+						r = i
+					end if
 				end if
 			end if
 		end if
 	next
+
+	'' Only operands left (can only happen with byte registers)
+	if( r = INVALID ) then
+		maxdist = 0
+		for i as integer = 0 to this_->regs - 1
+			if( i <> reservedreg ) then
+				'' valid bits?
+				if( this_->regctx.sizeTB(i) and size ) then
+					if( maxdist <= this_->regctx.nextTB(i) ) then
+						maxdist = this_->regctx.nextTB(i)
+						r = i
+					end if
+				end if
+			end if
+		next
+	end if
 
 	assert( r <> INVALID )
 	function = r

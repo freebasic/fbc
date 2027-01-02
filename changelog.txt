@@ -126,6 +126,11 @@ Version 1.20.0
 - gas64: MOD and \ on LONGINT/ULONGINT changed rbx of the calling procedure (the 32-bit fast path used rbx for the divisor without saving it), crashing callers that keep a value in rbx (SARG)
 - gas64: BYTE/UBYTE/SHORT/USHORT/BOOLEAN arguments passed in registers were not extended to 32 bits, the higher bits kept an old value (SARG)
 - gas64: SysV: storing a UDT returned in 2 registers into an array element, through a pointer or with -exx lost or corrupted fields, and fbc crashed on '*p = f()' (SARG)
+- gas: LONGINT expressions with array elements or pointers could overwrite the index register when all registers were in use (wrong results or crashes)
+- gas: NOT of a SINGLE/DOUBLE relation gave the result of the relation itself when it was stored from ESI or EDI
+- gas/gas64: IF/WHILE/UNTIL with SHL or SHR as the whole condition took the wrong branch when the shift count was 0
+- gas: -fpu sse: CSNG() or CDBL() of a function result could be lost or not rounded, e.g. csng( f( ) ) = csng( g( ) ) compared an uninitialized register
+- gas: -fpu sse: conversion of SINGLE/DOUBLE values >= 2^63 to ULONGINT gave 9223372036854775808
 - gas64: SysV: UDTs of 14 bytes returned in 2 registers failed to link with "undefined reference to `rax8'"
 - gas64: fixes for profiling (-profile), byval UDTs copied on the stack, '-NNN[rbp] + 8' operands and MPUSH array size (SARG)
 - gas64: linux and freebsd: the objects had no .note.GNU-stack section, ld made the stack of the programs executable and warned 'missing .note.GNU-stack section implies executable stack'

@@ -164,6 +164,9 @@ declare function regNewClass _
 		byval isstack as integer _
 	) as REGCLASS ptr
 
+'' implemented by the IR: does the instruction that is being emitted use this vreg?
+declare function irtacIsCurrentOperand( byval vreg as IRVREG ptr ) as integer
+
 declare function regDelClass _
 	( _
 		byval this_ as REGCLASS ptr _
