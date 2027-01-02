@@ -38,6 +38,7 @@ Version 1.20.0
 - fbc: variables named like an asm keyword or register are allowed, except EXTERN ones (warning) (SARG)
 - fbc: a BYREF AS ANY parameter of a declaration still accepts any type in calls placed after the procedure body, which declares a typed parameter (SARG)
 - fbc: BYREF is allowed for array parameters (they are always passed by descriptor); BYVAL is still an error, now with the message 'BYVAL not allowed for array parameters, only BYREF or no specifier' (SARG)
+- fbc: UTF-8 source files are read in blocks instead of byte by byte, big sources compile faster on linux
 
 [added]
 - x86_64: optimize SHL MOD INTDIV to use 32-bit operation when result will be converted to long/ulong
