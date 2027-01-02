@@ -48,6 +48,21 @@ SUITE( fbc_tests.crt.freebsd_headers )
 		CU_ASSERT_EQUAL( close_( fds(1) ), 0 )
 	END_TEST
 
+	TEST( unistdConstants )
+		'' options that FreeBSD doesn't support are -1
+		CU_ASSERT_EQUAL( _POSIX_VERSION, 200112 )
+		CU_ASSERT_EQUAL( _POSIX2_VERSION, 199212 )
+		CU_ASSERT_EQUAL( _POSIX2_C_BIND, 200112 )
+		CU_ASSERT_EQUAL( _POSIX2_C_DEV, -1 )
+		CU_ASSERT_EQUAL( _POSIX2_SW_DEV, -1 )
+		CU_ASSERT_EQUAL( _POSIX2_LOCALEDEF, -1 )
+		CU_ASSERT_EQUAL( _XOPEN_SHM, 1 )
+		CU_ASSERT_EQUAL( _XOPEN_UNIX, -1 )
+		CU_ASSERT_EQUAL( _XOPEN_CRYPT, -1 )
+		CU_ASSERT_EQUAL( _XOPEN_ENH_I18N, -1 )
+		CU_ASSERT_EQUAL( _XOPEN_LEGACY, -1 )
+	END_TEST
+
 	TEST( sched )
 		dim as sched_param param
 		CU_ASSERT_EQUAL( sched_getparam( 0, @param ), 0 )

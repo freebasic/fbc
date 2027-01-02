@@ -12,20 +12,16 @@
 #include once "crt/long.bi"
 
 #define _POSIX_VERSION 200112L
-#define _POSIX2_VERSION 200112L
+#define _POSIX2_VERSION 199212L
 #define _POSIX2_C_BIND 200112L
-#define _POSIX2_C_DEV 200112L
-#define _POSIX2_SW_DEV 200112L
-#define _POSIX2_LOCALEDEF 200112L
-#define _XOPEN_VERSION 4
-#define _XOPEN_XCU_VERSION 4
-#define _XOPEN_XPG2 1
-#define _XOPEN_XPG3 1
-#define _XOPEN_XPG4 1
-#define _XOPEN_UNIX 1
-#define _XOPEN_CRYPT 1
-#define _XOPEN_ENH_I18N 1
-#define _XOPEN_LEGACY 1
+#define _POSIX2_C_DEV -1
+#define _POSIX2_SW_DEV -1
+#define _POSIX2_LOCALEDEF -1
+#define _XOPEN_SHM 1
+#define _XOPEN_UNIX -1
+#define _XOPEN_CRYPT -1
+#define _XOPEN_ENH_I18N -1
+#define _XOPEN_LEGACY -1
 
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1
@@ -98,7 +94,7 @@ declare function execlp (byval __file as zstring ptr, byval __arg as zstring ptr
 declare function nice (byval __inc as long) as long
 declare sub _exit (byval __status as long)
 declare function pathconf (byval __path as zstring ptr, byval __name as long) as clong
-declare function fpathconf (byval __fd as integer, byval __name as long) as clong
+declare function fpathconf (byval __fd as long, byval __name as long) as clong
 declare function sysconf (byval __name as long) as clong
 declare function confstr (byval __name as long, byval __buf as zstring ptr, byval __len as size_t) as size_t
 declare function getpid () as __pid_t
