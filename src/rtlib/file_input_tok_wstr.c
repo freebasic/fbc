@@ -8,14 +8,15 @@ static FB_WCHAR hReadChar( FB_INPUTCTX *ctx )
     if( FB_HANDLE_USED(ctx->handle) )
     {
         int res;
-        FB_WCHAR c;
+        /* fb_DevFileReadWstr() writes a null terminator behind the character */
+        FB_WCHAR c[2];
 
         size_t len;
-        res = fb_FileGetDataEx( ctx->handle, 0, &c, 1, &len, FALSE, TRUE );
+        res = fb_FileGetDataEx( ctx->handle, 0, c, 1, &len, FALSE, TRUE );
         if( (res != FB_RTERROR_OK) || (len == 0) )
             return FB_WEOF;
 
-        return c;
+        return c[0];
     }
     /* console.. */
     else
