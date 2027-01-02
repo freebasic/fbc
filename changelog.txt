@@ -142,6 +142,10 @@ Version 1.20.0
 - gas64: fixes in memfill/memset and a duplicated line in memfill (SARG)
 - gas64: fixes for the stack alignment of local variables and parameters, the float count in al for variadic calls on linux and a register leak in variadic calls on linux (SARG)
 - gas64: a copy of more than 8 bytes (e.g. returning a 15-byte UDT) lost its source address after the first 8 bytes
+- gas64: a register used after an IIF() or a comparison nested in another one could be lost, in one of the branches it was not saved
+- gas64: shared libraries: conversions of shared variables read the address instead of the value, accesses to fields of common UDT variables used the first field, libraries with COMMON or EXTERN variables could fail to link, calls of memset, memcpy and nearbyint were not position-independent
+- gas64: android is a System V target
+- gas64: the sections of the constructors and destructors had no flags, so they were not relocated in position-independent executables
 - gas64: a SINGLE/DOUBLE value converted to BOOLEAN was rounded to an integer first, so values like 0.3 became FALSE (SARG)
 - gas64: fixes in reg_freeable: decision block reviewed, [rxx+ryy] cases completed (SARG)
 - gas64: SysV: a UDT of 1 to 7 bytes returned by a function and stored into an array element or through a pointer overwrote the following bytes (SARG)

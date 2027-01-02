@@ -1685,6 +1685,16 @@ private sub dbg_addstab(byref txt as string="",byval cod as ubyte,byval desc as 
 	dbgstab(ctxdbg.stabnb).stab=stab.full
 	dbgstab(ctxdbg.stabnb).value=value
 end sub
+'' call of a procedure of the C library, in a shared library through the PLT
+private function hCallLib( byref func as string ) as string
+	if env.underscoreprefix then
+		return "call _"+func
+	end if
+	if ctx.systemv=true andalso ctx.target<>FB_COMPTARGET_DARWIN andalso fbGetOption( FB_COMPOPT_OUTTYPE ) = FB_OUTTYPE_DYNAMICLIB then
+		return "call "+func+"@PLT"
+	end if
+	return "call "+func
+end function
 private sub dbg_emitstr()
 	if ctx.systemv then
 		asm_section(".dbgstr,""a""")
@@ -1699,7 +1709,8 @@ end sub
 private sub dbg_emitstab()
 	dim as ustab stab
 	if ctx.systemv then
-		asm_section(".dbgdat,""a""")
+		'' contains addresses, which must be writable in position-independent code
+		asm_section(".dbgdat,""a"+iif(fbGetOption( FB_COMPOPT_PIC ),"w","")+"""")
 	else
 		asm_section(".dbgdat,""dr""")
 	end if
@@ -2181,22 +2192,6 @@ private function vregpretty( byval v as IRVREG ptr ) as string
 	function = s
 end function
 #endif
-''=======================================
-'' if branch (test) marks registers inuse
-''=======================================
-private sub reg_mark(byval labelptr as FBSYMBOL ptr)
-	dim as boolean flagmark=false
-	asm_info("new branch ? "+*symbGetMangledName( labelptr ))
-	for ireg as integer= 1 to KREGUPPER
-		if reghandle(ireg)<>KREGFREE and reghandle(ireg)<>KREGRSVD then ''excluding also rbp and rsp
-			regroom(ireg).status=KROOMMARKED
-			regroom(ireg).savvreg=reghandle(ireg)
-			flagmark=true
-		end if
-	next
-	if flagmark then ctx.labelbranch2=labelptr
-end sub
-
 ''===========================
 ''spilling registers on stack
 ''===========================
@@ -2264,6 +2259,22 @@ private sub reg_spilling(byval regspilled as integer)
 	asm_info("spilled register spilbranch1 " & cbool(v->spilbranch1) )
 	v->spilbranch1 = iif(ctx.labelbranch2,true,false)
 
+end sub
+''===========================================================================
+'' before a conditional jump: puts the registers that are still needed in memory.
+'' So they are at the same place in both branches and after them, also with nested iif()
+''===========================================================================
+private sub reg_spillbeforejump( )
+	''the register of a null pointer check (see jmpreg) is only known for the next two instructions: cmp / je / jmp reg
+	''the ones added here between them don't count, they don't change this register
+	dim as integer jmpvreg=ctx.jmpvreg, jmppass=ctx.jmppass
+	for ireg as integer = 0 to KREGUPPER
+		if reghandle(ireg)<>KREGFREE andalso reghandle(ireg)<>KREGRSVD andalso reghandle(ireg)<>KREGLOCK then
+			reg_spilling(ireg)
+		end if
+	next
+	ctx.jmpvreg=jmpvreg
+	ctx.jmppass=jmppass
 end sub
 ''==============================================
 ''save calling registers before function calls
@@ -2690,7 +2701,7 @@ private sub memfill(byval bytestofill as Integer,byref dst as string,byval dtyp 
 				asm_code("mov r8, "+Str(nbbytes),KNOALL)
 			end if
 
-			asm_code("call memset")
+			asm_code(hCallLib("memset"))
 
 			reg_allowed(true)
 			exit sub
@@ -2899,7 +2910,7 @@ private sub memcopy(byval bytestocopy as Integer,byref src as string, byref dst 
 				asm_code("mov r8, "+Str(nbbytes),KNOALL)
 			end if
 
-			asm_code("call memcpy")
+			asm_code(hCallLib("memcpy"))
 
 			reg_allowed(true)
 			exit sub
@@ -3376,6 +3387,8 @@ private function _emitbegin( ) as integer
 	select case ctx.target
 	case FB_COMPTARGET_LINUX, FB_COMPTARGET_FREEBSD
 		ctx.systemv = true
+	case FB_COMPTARGET_ANDROID
+		ctx.systemv = true
 	case else
 		ctx.systemv = false
 	end select
@@ -3426,6 +3439,14 @@ private function _emitbegin( ) as integer
 
 	function = TRUE
 end function
+'' name and flags of a section for constructors or destructors. On ELF targets it would not be
+'' writable without the flags, and the addresses in it have to be relocated in position-independent executables
+private function hCtorSection( byref section as string ) as string
+	if ctx.systemv=true then
+		return section+",""aw"",@progbits"
+	end if
+	return section
+end function
 private sub hAddGlobalCtorDtor( byval proc as FBSYMBOL ptr )
 
 	if( symbGetIsFuncPtr( proc ) ) then
@@ -3440,9 +3461,9 @@ private sub hAddGlobalCtorDtor( byval proc as FBSYMBOL ptr )
 				asm_section(".init_array")
 			else
 				if symbGetProcPriority( proc )=0 then
-					asm_section(".ctors")
+					asm_section(hCtorSection(".ctors"))
 				else
-					asm_section(".ctors."+str(65535-symbGetProcPriority( proc )))
+					asm_section(hCtorSection(".ctors."+str(65535-symbGetProcPriority( proc ))))
 				end if
 			end if
 			asm_code(".align 8")
@@ -3456,9 +3477,9 @@ private sub hAddGlobalCtorDtor( byval proc as FBSYMBOL ptr )
 			asm_section(".fini_array")
 		else
 			if symbGetProcPriority( proc )=0 then
-					asm_section(".dtors")
+					asm_section(hCtorSection(".dtors"))
 				else
-					asm_section(".dtors."+str(65535-symbGetProcPriority( proc )))
+					asm_section(hCtorSection(".dtors."+str(65535-symbGetProcPriority( proc ))))
 			end if
 		end if
 		asm_code(".align 8")
@@ -3496,7 +3517,7 @@ private sub _emitend( )
 		if ctx.systemv=true andalso fbGetOption( FB_COMPOPT_OUTTYPE ) = FB_OUTTYPE_DYNAMICLIB then
 			asm_section(".init_array")
 		else
-			asm_section(".ctors")
+			asm_section(hCtorSection(".ctors"))
 		end if
 		asm_code(".align 8")
 		asm_code(".quad $sse41_test")
@@ -4514,6 +4535,8 @@ private sub bop_float( _
 			end if
 			asm_code(compreg+source0+", "+source1)
 
+			if label<>0 then reg_spillbeforejump( )
+
 			'' Check for parity flag (if needed),
 			'' disregard if '-fpmode fast' command line option is used
 			if( len(parity) > 0 ) then
@@ -4525,7 +4548,6 @@ private sub bop_float( _
 				asm_code(*jmpcode+lname1)
 			else
 				asm_code(*jmpcode+*symbGetMangledName( label ))
-				reg_mark(label)
 			end if
 
 			'' even in case of PRECISE lname2 can be empty
@@ -4692,7 +4714,7 @@ private sub hloadoperandsandwritebop(byval op as integer,byval v1 as IRVREG ptr,
 				tempo=reg_findfree(999994)
 				regtempo=*regstrq(tempo)
 				op3="mov "+regtempo+", "+*symbGetMangledName(v1->sym)+"@GOTPCREL[rip]"
-				op1="["+regtempo+"]"
+				op1=Str(v1->ofs)+"["+regtempo+"]"
 			else
 				if symbIsStatic(v1->sym) Or symbisshared(v1->sym) then
 					op1=*symbGetMangledName(v1->sym)+"[rip+"+Str(v1->ofs)+"]"
@@ -4752,7 +4774,7 @@ private sub hloadoperandsandwritebop(byval op as integer,byval v1 as IRVREG ptr,
 				tempo=reg_findfree(999993)
 				regtempo=*regstrq(tempo)
 				op4="mov "+regtempo+", "+*symbGetMangledName(v2->sym)+"@GOTPCREL[rip]"
-				op2="["+regtempo+"]"
+				op2=Str(v2->ofs)+"["+regtempo+"]"
 
 			else
 
@@ -5047,8 +5069,8 @@ private sub hloadoperandsandwritebop(byval op as integer,byval v1 as IRVREG ptr,
 				end if
 				restore_vrreg(vr,vrreg)
 			else
+				reg_spillbeforejump( )
 				asm_code("j"+suffix+" "+*symbGetMangledName( label ))
-				reg_mark(label)
 			end if
 
 		case AST_OP_SHL,AST_OP_SHR
@@ -5625,14 +5647,14 @@ private sub hEmitRoundFloat(byval dtype1 as FB_DATATYPE,byval dtype2 as FB_DATAT
 		if dtype2<>FB_DATATYPE_ULONGINT then
 			no_roundsd(@"d")
 		else
-			asm_code("call nearbyint")
+			asm_code(hCallLib("nearbyint"))
 		end if
 	else
 	''single
 		if dtype2<>FB_DATATYPE_ULONGINT then
 			no_roundsd(@"s")
 		else
-			asm_code("call nearbyintf")
+			asm_code(hCallLib("nearbyintf"))
 		end if
 	endif
 
@@ -5790,8 +5812,11 @@ private sub _emitconvert( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 
 		case IR_VREGTYPE_VAR ''format varname ofs1   local/static  ofs1 could be zero
 			if symbIsStatic(v2->sym) Or symbisshared(v2->sym) then
-				if ctx.systemv=true andalso fbGetOption( FB_COMPOPT_OUTTYPE ) = FB_OUTTYPE_DYNAMICLIB then
-					op2=*symbGetMangledName(v2->sym)+"@GOTPCREL[rip]" '[rip+"+Str(v2->ofs)+"]"
+				if (symbIsCommon(v2->sym)) andalso ctx.systemv=true andalso fbGetOption( FB_COMPOPT_OUTTYPE ) = FB_OUTTYPE_DYNAMICLIB then
+					''the GOT contains the address of the variable, not its value
+					regtempo=*reg_tempo()
+					asm_code("mov "+regtempo+", "+*symbGetMangledName(v2->sym)+"@GOTPCREL[rip]")
+					op2=Str(v2->ofs)+"["+regtempo+"]"
 				else
 					op2=*symbGetMangledName(v2->sym)+"[rip+"+Str(v2->ofs)+"]"
 				end if
@@ -6489,7 +6514,7 @@ private sub _emitstore( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 				regtempo=*regstrq(tempo)
 				reghandle(tempo)=KREGFREE
 				asm_code("mov "+regtempo+", "+*symbGetMangledName(v1->sym)+"@GOTPCREL[rip]")
-				op1="["+regtempo+"]"
+				op1=Str(v1->ofs)+"["+regtempo+"]"
 				'~ if v2->sym<>0 andalso (symbIsCommon(v2->sym)) then
 					'~ asm_code("mov rax, "+*symbGetMangledName(v2->sym)+"@GOTPCREL[rip]")
 					'~ 'asm_code(code1+prefix+"[rax]")
@@ -6502,7 +6527,7 @@ private sub _emitstore( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 				'asm_code("mov rax, [rax]")
 				'asm_code(code1+prefix+"[rax]")
 				'asm_code("mov "+prefix+op1+code2)
-				op2="[rax]"
+				op2=Str(v2->ofs)+"[rax]"
 			end if
 
 		'else
@@ -6550,12 +6575,12 @@ private sub _emitstore( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 				case IR_VREGTYPE_VAR,IR_VREGTYPE_IDX,IR_VREGTYPE_PTR
 
 					if ctx.systemv=true andalso fbGetOption( FB_COMPOPT_OUTTYPE ) = FB_OUTTYPE_DYNAMICLIB then
-						if v1->sym<>0 andalso (symbIsCommon(v1->sym)) then
+						if v1->typ=IR_VREGTYPE_VAR andalso v1->sym<>0 andalso (symbIsCommon(v1->sym)) then
 							tempo=reg_findfree(999998)
 							regtempo=*regstrq(tempo)
 							reghandle(tempo)=KREGFREE
 							asm_code("mov "+regtempo+", "+*symbGetMangledName(v1->sym)+"@GOTPCREL[rip]")
-							op1="["+regtempo+"]"
+							op1=Str(v1->ofs)+"["+regtempo+"]"
 						end if
 					end if
 
@@ -6592,12 +6617,12 @@ private sub _emitstore( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 			end if
 
 			if ctx.systemv=true andalso fbGetOption( FB_COMPOPT_OUTTYPE ) = FB_OUTTYPE_DYNAMICLIB then
-				if v1->sym<>0 andalso (symbIsCommon(v1->sym)) then
+				if v1->typ=IR_VREGTYPE_VAR andalso v1->sym<>0 andalso (symbIsCommon(v1->sym)) then
 					tempo=reg_findfree(999998)
 					regtempo=*regstrq(tempo)
 					reghandle(tempo)=KREGFREE
 					asm_code("mov "+regtempo+", "+*symbGetMangledName(v1->sym)+"@GOTPCREL[rip]")
-					op1="["+regtempo+"]"
+					op1=Str(v1->ofs)+"["+regtempo+"]"
 				end if
 			end if
 
@@ -6605,13 +6630,13 @@ private sub _emitstore( byval v1 as IRVREG ptr, byval v2 as IRVREG ptr )
 		else
 
 			if ctx.systemv=true andalso fbGetOption( FB_COMPOPT_OUTTYPE ) = FB_OUTTYPE_DYNAMICLIB then
-				if v1->sym<>0 andalso (symbIsCommon(v1->sym)) then
+				if v1->typ=IR_VREGTYPE_VAR andalso v1->sym<>0 andalso (symbIsCommon(v1->sym)) then
 					'tempo=reg_findfree(999998)
 					'regtempo=*regstrq(tempo)
 					'reghandle(tempo)=KREGFREE
 					'asm_code("mov "+regtempo+", "+*symbGetMangledName(v1->sym)+"@GOTPCREL[rip]")
 					asm_code("mov rax, "+*symbGetMangledName(v1->sym)+"@GOTPCREL[rip]")
-					op1="[rax]"
+					op1=Str(v1->ofs)+"[rax]"
 				end if
 			end if
 
@@ -6808,7 +6833,7 @@ private sub _emitaddr(byval op as integer,byval v1 as IRVREG ptr,byval vr as IRV
 					if symbIsStatic(v1->sym) Or symbisshared(v1->sym) then
 						if (symbIsCommon(v1->sym)) andalso ctx.systemv=true andalso fbGetOption( FB_COMPOPT_OUTTYPE ) = FB_OUTTYPE_DYNAMICLIB then
 							asm_code("mov rax, "+*symbGetMangledName(v1->sym)+"@GOTPCREL[rip]")
-							op1="[rax]"
+							op1=Str(v1->ofs)+"[rax]"
 						else
 							op1=*symbGetMangledName(v1->sym)+"[rip+"+Str(v1->ofs)+"]"
 						end if
@@ -7355,9 +7380,9 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 						end if
 
 						if ctx.systemv=true andalso fbGetOption( FB_COMPOPT_OUTTYPE ) = FB_OUTTYPE_DYNAMICLIB then
-							if v2->sym<>0 andalso (symbIsCommon(v2->sym)) then
+							if v2->typ=IR_VREGTYPE_VAR andalso v2->sym<>0 andalso (symbIsCommon(v2->sym)) then
 								asm_code("mov rax, "+*symbGetMangledName(v2->sym)+"@GOTPCREL[rip]")
-								op1="[rax]"
+								op1=Str(v2->ofs)+"[rax]"
 							end if
 						end if
 
@@ -7663,19 +7688,16 @@ private sub _emitjumpptr( byval v1 as IRVREG ptr )
 end sub
 private sub _emitbranch( byval op as integer, byval label as FBSYMBOL ptr )
 	asm_info("emit branch = jmp/call (gosub) to "+*symbGetMangledName( label )+" "+Str(op)+" "+*hGetBopCode(op))
-	asm_code(*hGetBopCode(op)+" "+*symbGetMangledName( label ))
 	if ctx.opereg then
 		''useless ? if op<>AST_OP_JUMP and op<>AST_OP_CALL then
 		asm_info("emitbranch opereg="+*regstrq(ctx.opereg))
 		reghandle(ctx.opereg)=KREGFREE
 		ctx.opereg=0
 	end if
-	if ctx.labelbranch2 then
-		ctx.labeljump=label
-	end if
 	if op<>AST_OP_JMP then
-		reg_mark(label)
+		reg_spillbeforejump( )
 	end if
+	asm_code(*hGetBopCode(op)+" "+*symbGetMangledName( label ))
 end sub
 private sub _emitreturn( byval bytestopop as integer )
 	asm_info("return for gosub="+str(bytestopop)) ''bytestopop is deliberately unused on x86-64
@@ -7860,7 +7882,7 @@ private sub _emitmem(byval op as integer,byval v1 as IRVREG ptr,byval v2 as IRVR
 					End If
 				end if
 
-				asm_code("call memset")
+				asm_code(hCallLib("memset"))
 
 				reg_allowed(true)
 
@@ -8230,6 +8252,108 @@ private sub _emitprocbegin(byval proc as FBSYMBOL ptr,byval initlabel as FBSYMBO
 
 end sub
 
+''=======================================================================================
+'' shared libraries on ELF targets: a variable which is visible outside of the library
+'' (COMMON, EXTERN) can be replaced by the one of the program or of another library, so ld
+'' rejects a direct access ("name[rip+ofs]"). Most of the code uses such accesses, they are
+'' changed at the end of the proc : the address is loaded from the GOT
+''=======================================================================================
+dim shared as string sharedlibvars '' the variables used in the current proc : "|name[|name["
+
+private sub hCheckSharedLibVar( byval sym as FBSYMBOL ptr )
+	if ctx.systemv=false orelse fbGetOption( FB_COMPOPT_OUTTYPE )<>FB_OUTTYPE_DYNAMICLIB then exit sub
+	if sym=NULL orelse symbIsVar( sym )=false then exit sub
+	if symbIsCommon( sym ) orelse symbIsExtern( sym ) orelse symbIsPublic( sym ) then
+		dim as string nm="|"+*symbGetMangledName( sym )+"["
+		if instr( sharedlibvars, nm )=0 then sharedlibvars+=nm
+	end if
+end sub
+
+private function hAllocVrVar( byval dtype as integer, byval subtype as FBSYMBOL ptr, byval symbol as FBSYMBOL ptr, byval ofs as longint ) as IRVREG ptr
+	hCheckSharedLibVar( symbol )
+	function = irhlAllocVrVar( dtype, subtype, symbol, ofs )
+end function
+
+private function hAllocVrIdx( byval dtype as integer, byval subtype as FBSYMBOL ptr, byval symbol as FBSYMBOL ptr, byval ofs as longint, byval mult as integer, byval vidx as IRVREG ptr ) as IRVREG ptr
+	hCheckSharedLibVar( symbol )
+	function = irhlAllocVrIdx( dtype, subtype, symbol, ofs, mult, vidx )
+end function
+
+private function hAllocVrOfs( byval dtype as integer, byval subtype as FBSYMBOL ptr, byval symbol as FBSYMBOL ptr, byval ofs as longint ) as IRVREG ptr
+	hCheckSharedLibVar( symbol )
+	function = irhlAllocVrOfs( dtype, subtype, symbol, ofs )
+end function
+
+'' one line of asm
+private function hSharedLibLine( byref ln as string ) as string
+	dim as integer q=instr( ln, "[rip+" ), b=any, e=any, c=any
+	if q<2 orelse ln[0]=asc("#") orelse ln[0]=asc(".") then return ln
+
+	'' the name : letters, digits, _ $ .
+	b=q
+	while b>1
+		c=ln[b-2]
+		if (c>=asc("a") andalso c<=asc("z")) orelse (c>=asc("A") andalso c<=asc("Z")) orelse (c>=asc("0") andalso c<=asc("9")) _
+			orelse c=asc("_") orelse c=asc("$") orelse c=asc(".") then
+			b-=1
+		else
+			exit while
+		end if
+	wend
+	dim as string nm=mid( ln, b, q-b )
+	if len( nm )=0 orelse instr( sharedlibvars, "|"+nm+"[" )=0 then return ln
+
+	e=instr( q, ln, "]" )
+	dim as string ofs=mid( ln, q+5, e-q-5 ), before=left( ln, b-1 ), after=mid( ln, e+1 )
+	dim as string got=", QWORD PTR "+nm+"@GOTPCREL[rip]", scr
+	dim as string instruc=left( before, instr( before, " " )-1 )
+
+	select case instruc
+		case "lea"
+			'' the register of the result
+			scr=trim( mid( before, 5, instr( before, "," )-5 ) )
+			if val( ofs )=0 then return "mov "+scr+got
+			return "mov "+scr+got+NEWLINE+"lea "+scr+", "+ofs+"["+scr+"]"
+		case "call", "jmp"
+			'' r11 is free at a call (caller-saved, not used for parameters)
+			return "mov r11"+got+NEWLINE+before+ofs+"[r11]"+after
+	end select
+
+	'' a register which is not in the line, saved around it (push, pop and mov don't change the flags)
+	dim as string others=lcase( before+" "+after )
+	for i as integer = 0 to ubound( reg_prio )
+		dim as integer r=reg_prio(i)
+		if instr( others, *regstrq(r) )=0 andalso instr( others, *regstrd(r) )=0 andalso _
+			instr( others, *regstrw(r) )=0 andalso instr( others, *regstrb(r) )=0 then
+			scr=*regstrq(r)
+			exit for
+		end if
+	next
+	if instruc="push" then
+		'' the slot first, then the value through the register
+		return "push rax"+NEWLINE+"push r11"+NEWLINE+"mov r11"+got+NEWLINE+"mov r11, QWORD PTR "+ofs+"[r11]"+NEWLINE+"mov QWORD PTR 8[rsp], r11"+NEWLINE+"pop r11"
+	end if
+	if len( scr )=0 orelse instruc="pop" orelse instr( others, "rsp" )>0 then
+		asm_error( "access to a variable of a shared library : "+ln )
+		return ln
+	end if
+	return "push "+scr+NEWLINE+"mov "+scr+got+NEWLINE+before+ofs+"["+scr+"]"+after+NEWLINE+"pop "+scr
+end function
+
+'' the asm of a proc
+private sub hSharedLibVars( byref txt as string )
+	if len( sharedlibvars )=0 then exit sub
+	dim as string res
+	dim as integer p=1, q=any
+	do
+		q=instr( p, txt, NEWLINE )
+		if q=0 then exit do
+		res+=hSharedLibLine( mid( txt, p, q-p ) )+NEWLINE
+		p=q+len( NEWLINE )
+	loop
+	txt=res+mid( txt, p )
+	sharedlibvars=""
+end sub
 private sub _emitprocend _
 	( _
 	byval proc as FBSYMBOL ptr, _
@@ -8374,6 +8498,7 @@ private sub _emitprocend _
 		end scope
 	#endif
 
+	hSharedLibVars( ctx.proc_txt )
 	irhlEmitProcEnd( ) ''just flistReset( @irhl.vregs )
 
 	ctx.body_txt+=ctx.prolog_txt ''assembling all the parts
@@ -8700,10 +8825,10 @@ NULL, _ /' _emitStackAlign '/
 @irhlAllocVreg, _
 @irhlAllocVrImm, _
 @irhlAllocVrImmF, _
-@irhlAllocVrVar, _
-@irhlAllocVrIdx, _
+@hAllocVrVar, _
+@hAllocVrIdx, _
 @irhlAllocVrPtr, _
-@irhlAllocVrOfs, _
+@hAllocVrOfs, _
 @_setVregDataType, _
 NULL, _ '/ _getDistance '/
 NULL, _ '/ _loadVr '/
