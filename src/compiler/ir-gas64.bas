@@ -7613,7 +7613,7 @@ private sub hdocall(byval proc as FBSYMBOL ptr,byref pname as string,byref first
 	end if
 
 	''callptr=false is REQUIRED here : _emitcallptr passes an indirect target in pname and "call reg@PLT" is not valid
-	if ctx.systemv=true andalso callptr=false andalso fbGetOption( FB_COMPOPT_OUTTYPE ) = FB_OUTTYPE_DYNAMICLIB then
+	if ctx.systemv=true andalso ctx.target<>FB_COMPTARGET_DARWIN andalso callptr=false andalso fbGetOption( FB_COMPOPT_OUTTYPE ) = FB_OUTTYPE_DYNAMICLIB then
 		if( env.clopt.profile = FB_PROFILE_OPT_CYCLES ) then
 			hProfileDoCall( pname+"@PLT" )
 		else
