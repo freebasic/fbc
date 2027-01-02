@@ -16,20 +16,10 @@
 	#include <windows.h>
 #endif
 
-/* choose a suitable size_t printf specifier */
-#if !defined(fmtsizet)
-	#if defined(HOST_CYGWIN)
-		#define fmtsizet "%18Iu"
-	#elif defined(HOST_WIN32)
-		#if defined(_UCRT) || __USE_MINGW_ANSI_STDIO
-			#define fmtsizet "%18zu"
-		#else
-			#define fmtsizet "%18Iu"
-		#endif
-	#else
-		#define fmtsizet "%18zu"
-	#endif
-#endif
+/* printf specifier for the counters, they are cast to unsigned long long.
+   (not "%Iu" for size_t with msvcrt: some versions of gcc warn about it) */
+#define FMT_COUNTER "%18" FB_LL_FMTMOD "u"
+#define hCounter( n ) ((unsigned long long)(size_t)(n))
 
 /* profile section data */
 extern char __start_fb_profilecycledata[];
@@ -270,10 +260,10 @@ static void hProfilerReport (
 		}
 
 		fprintf( f, "        %s\n", rec->proc_name );
-		fprintf( f, "                " fmtsizet " " fmtsizet " " fmtsizet "\n",
-			rec->grand_total,
-			rec->internal_total,
-			rec->call_count
+		fprintf( f, "                " FMT_COUNTER " " FMT_COUNTER " " FMT_COUNTER "\n",
+			hCounter( rec->grand_total ),
+			hCounter( rec->internal_total ),
+			hCounter( rec->call_count )
 		);
 	}
 }
