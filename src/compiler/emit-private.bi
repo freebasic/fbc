@@ -95,6 +95,13 @@ declare sub outp _
 		byval s as zstring ptr _
 	)
 
+declare sub hPopFpu2ULongint _
+	( _
+		byval dvreg as IRVREG ptr, _
+		byref dst as string, _
+		byref aux as string _
+	)
+
 declare sub hLABEL _
 	( _
 		byval label as zstring ptr _

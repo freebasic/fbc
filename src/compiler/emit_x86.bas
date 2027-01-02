@@ -2205,6 +2205,67 @@ private sub _emitLOADI2L _
 
 end sub
 
+'' Pop st(0) into a ULONGINT (dst = lower, aux = upper dword), also for values >= 2^63
+sub hPopFpu2ULongint _
+	( _
+		byval dvreg as IRVREG ptr, _
+		byref dst as string, _
+		byref aux as string _
+	)
+
+	dim as string label_geq, label_done
+	dim as integer iseaxfree = any
+
+	label_geq = *symbUniqueLabel( )
+	label_done = *symbUniqueLabel( )
+
+	'' eax free, or only used in dest?
+	iseaxfree = hIsRegFree( FB_DATACLASS_INTEGER, EMIT_REG_EAX )
+	iseaxfree orelse= hIsRegInVreg( dvreg, EMIT_REG_EAX )
+
+	outp "sub esp, 8"
+	outp "mov dword ptr [esp], 0x5F000000" '' 2^63
+	if( env.clopt.cputype >= FB_CPUTYPE_686 ) then
+		outp "fld dword ptr [esp]"
+		outp "fcomip"
+		hBRANCH( "jbe", label_geq )
+
+	else
+		outp "fcom dword ptr [esp]"
+
+		if( iseaxfree ) then
+			outp "fnstsw ax"
+			outp "test ah, 1"
+		else
+			hPUSH( "eax" )
+			outp "fnstsw ax"
+			outp "test ah, 1"
+			hPOP( "eax" )
+		end if
+
+		hBRANCH( "jz", label_geq )
+	end if
+
+	'' if x < 2^63
+	outp "fistp qword ptr [esp]"
+	hPOP( dst )
+	hPOP( aux )
+
+	'' elseif x >= 2^63
+	hBRANCH( "jmp", label_done )
+	hLABEL( label_geq )
+
+	outp "fsub dword ptr [esp]"
+	outp "fistp qword ptr [esp]"
+	hPOP( dst )
+	hPOP( aux )
+	outp "xor " + aux + ", 0x80000000"
+
+	'' endif
+	hLABEL( label_done )
+
+end sub
+
 '':::::
 private sub _emitLOADF2L _
 	( _
@@ -2240,56 +2301,7 @@ private sub _emitLOADF2L _
 
 	'' unsigned.. try a bigger type
 	else
-		dim as string label_geq, label_done
-		dim as integer iseaxfree = any
-
-		label_geq = *symbUniqueLabel( )
-		label_done = *symbUniqueLabel( )
-
-		'' eax free, or only used in dest?
-		iseaxfree = hIsRegFree( FB_DATACLASS_INTEGER, EMIT_REG_EAX )
-		iseaxfree orelse= hIsRegInVreg( dvreg, EMIT_REG_EAX )
-
-		outp "sub esp, 8"
-		outp "mov dword ptr [esp], 0x5F000000" '' 2^63
-		if( env.clopt.cputype >= FB_CPUTYPE_686 ) then
-			outp "fld dword ptr [esp]"
-			outp "fcomip"
-			hBRANCH( "jbe", label_geq )
-
-		else
-			outp "fcom dword ptr [esp]"
-
-			if( iseaxfree ) then
-				outp "fnstsw ax"
-				outp "test ah, 1"
-			else
-				hPUSH( "eax" )
-				outp "fnstsw ax"
-				outp "test ah, 1"
-				hPOP( "eax" )
-			end if
-
-			hBRANCH( "jz", label_geq )
-		end if
-
-		'' if x < 2^63
-		outp "fistp qword ptr [esp]"
-		hPOP( dst )
-		hPOP( aux )
-
-		'' elseif x >= 2^63
-		hBRANCH( "jmp", label_done )
-		hLABEL( label_geq )
-
-		outp "fsub dword ptr [esp]"
-		outp "fistp qword ptr [esp]"
-		hPOP( dst )
-		hPOP( aux )
-		outp "xor " + aux + ", 0x80000000"
-
-		'' endif
-		hLABEL( label_done )
+		hPopFpu2ULongint( dvreg, dst, aux )
 
 	end if
 
@@ -4487,7 +4499,13 @@ sub hCMPF_set _
 				end if
 			end if
 
-			ostr = "set" + *recipe->mnemonic + (TABCHAR + rname8lo)
+			'' inverted relation: the reverse condition is also true for NaN's
+			if( recipe->swapinit ) then
+				assert( len( *recipe->rev_mnemonic ) > 0 )
+				ostr = "set" + *recipe->rev_mnemonic + (TABCHAR + rname8lo)
+			else
+				ostr = "set" + *recipe->mnemonic + (TABCHAR + rname8lo)
+			end if
 			outp ostr
 
 			if( env.clopt.fpmode <> FB_FPMODE_FAST ) then
