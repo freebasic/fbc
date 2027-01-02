@@ -134,6 +134,7 @@ Version 1.20.0
 - fbc: wstring constant names were sized with the host wchar size instead of the target's, overflowing when cross compiling from Windows to Android/Linux
 - fbc: libgcc was linked before the object files, leaving helpers such as __addtf3 (aarch64 long double) undefined
 - fbc: -gen gas: linux and freebsd: the objects had no .note.GNU-stack section either, the stack of 32-bit programs was executable (tests/crt/stack-not-executable.bas failed on linux-x86)
+- rtlib: INPUT #n, wstring: reading a character wrote a null terminator behind the local variable on the stack, with clang on windows arm64 it destroyed the length of the wstring and the buffer was overflown
 - gas64: -0.0 passed as a SINGLE/DOUBLE constant argument lost its sign (SARG)
 - gas64: win64: a floating point constant passed to a variadic procedure (e.g. printf("%g", 1.5)) was not copied to the integer register, the callee read garbage (SARG)
 - gas64: SysV: a negative SINGLE constant passed on the stack (e.g. the 9th float argument) failed to assemble with "operand size mismatch for `push'"

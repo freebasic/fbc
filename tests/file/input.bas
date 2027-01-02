@@ -148,6 +148,40 @@ SUITE( fbc_tests.file_.input_ )
 		CU_ASSERT( x.i = -1 )
 	END_TEST
 
+	'' every character was read into a single wchar variable on the stack, but the
+	'' device functions write a null terminator behind it
+	sub hCheckWstringEncodings( byref encod as const string )
+		const TESTFILE = "./file/input-wstr.txt"
+		dim as wstring * 32 w1, w2
+		dim as integer n
+
+		if( open( TESTFILE, for output, encoding encod, as #1 ) ) then
+			CU_FAIL( )
+			exit sub
+		end if
+		print #1, wstr( "hello, 1234," ); wchr( 34 ); wstr( "a, b" ); wchr( 34 )
+		close #1
+
+		if( open( TESTFILE, for input, encoding encod, as #1 ) ) then
+			CU_FAIL( )
+			exit sub
+		end if
+		input #1, w1, n, w2
+		close #1
+		kill TESTFILE
+
+		CU_ASSERT( w1 = wstr( "hello" ) )
+		CU_ASSERT_EQUAL( n, 1234 )
+		CU_ASSERT( w2 = wstr( "a, b" ) )
+	end sub
+
+	TEST( wstringEncodings )
+		hCheckWstringEncodings( "ascii" )
+		hCheckWstringEncodings( "utf-8" )
+		hCheckWstringEncodings( "utf-16" )
+		hCheckWstringEncodings( "utf-32" )
+	END_TEST
+
 	'' [W]INPUT() function
 	TEST( inputFunction )
 		if( open( "file/2bytes.txt", for input, as #1 ) ) then
