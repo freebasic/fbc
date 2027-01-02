@@ -18,20 +18,11 @@
 
 #ifdef HOST_WIN32
 	#include <windows.h>
-	#include <inttypes.h>
 #endif
 #include <time.h>
 
-/* choose a suitable 64-bit decimal printf specifier */
-#if !defined(fmtlld)
-	#if defined(PRId64)
-		#define fmtlld PRId64
-	#elif defined(FB_LL_FMTMOD)
-		#define fmtlld "%12" FB_LL_FMTMOD "d"
-	#else
-		#define fmtlld "%12lld"
-	#endif
-#endif
+/* 64-bit decimal printf specifier (not PRId64, it has no '%' and no width) */
+#define fmtlld "%12" FB_LL_FMTMOD "d"
 
 /* procs */
 
