@@ -83,6 +83,7 @@ Version 1.20.0
 - sf.net #1013 : NEW uses callocate instead allocate + memset(0) as it's faster (SARG)
 - sf.net #1013 (gas64) : memfill calls MEMSET if area size is greater than 64 bytes as it's faster (SARG)
 - fbc: new syntax 'end while' equivalent to 'wend'. wend syntax remains valid (SARG)
+- gas64: darwin-x86_64 (Mach-O, the assembler of clang): __DATA sections, __mod_init_func/__mod_term_func for the constructors/destructors (Mach-O has no priorities, they run in the order of the modules), .balign, power-of-two alignment of .comm/.lcomm, the underscore prefix of the C functions, no @PLT, the System V ABI (UDT results in registers like linux), inline asm '[var]' and 'offset sym[rip]' written for clang, extern variables (of dylibs, e.g. __stdoutp of libSystem) accessed through the GOT since Mach-O has no copy relocations; '-gen gas64' keeps the intel syntax on darwin
 
 [fixed]
 - github #410: give consistent floating point comparisons results involving NaNs.
@@ -140,6 +141,7 @@ Version 1.20.0
 - gas64: fixes for registers not freed after 'jmp' and 'ucomiss'/'ucomisd', SELECT CASE AS CONST jump tables, CVA_LIST parameters on linux and UDTs returned in 2 registers stored to temporary variables (SARG)
 - gas64: writing through a pointer with an offset to a shared variable, e.g. '*(cast(integer ptr, varptr(g.s)) + 1) = 0', failed to assemble (peephole optimization #04) (SARG)
 - gas64: fixes in memfill/memset and a duplicated line in memfill (SARG)
+- gas64: the internal symbols $mxcsr, $sse41 and $sse41_test are named fb_gas64_mxcsr, fb_gas64_sse41 and fb_gas64_sse41_test ($ starts an immediate value for the assembler of clang)
 - gas64: fixes for the stack alignment of local variables and parameters, the float count in al for variadic calls on linux and a register leak in variadic calls on linux (SARG)
 - gas64: a copy of more than 8 bytes (e.g. returning a 15-byte UDT) lost its source address after the first 8 bytes
 - gas64: a SINGLE/DOUBLE value converted to BOOLEAN was rounded to an integer first, so values like 0.3 became FALSE (SARG)
@@ -153,6 +155,7 @@ Version 1.20.0
 - fbc: fix C++ name mangling for Operator Cast() missing 'R' qualifier for byref and 'K' for ByRef As Const
 - fbc: fix missing constness check on implicit BYREF CAST operator for BYREF args
 - fbc: fix PRINT with UDT defining both `cast() as zstring ptr` and `cast() as const string`
+
 
 Version 1.10.3
 
