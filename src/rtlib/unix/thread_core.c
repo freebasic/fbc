@@ -59,10 +59,18 @@ FBCALL FBTHREAD *fb_ThreadCreate( FB_THREADPROC proc, void *param, ssize_t stack
 
 	/* see fb_private_thread.h for defintion of FBTHREAD_STACK_MIN */
 #ifdef HOST_DARWIN
-	/* The minimum of Darwin is tiny: a thread with big procedures would overflow it */
-	stack_size = stack_size >= (ssize_t)(8 * 1024 * 1024) ? stack_size : (ssize_t)(8 * 1024 * 1024);
-#else
+	/* No size given: the minimum of Darwin is tiny, a thread with big procedures would overflow it */
+	if( stack_size <= 0 ) {
+		stack_size = 8 * 1024 * 1024;
+	}
+#endif
 	stack_size = stack_size >= (ssize_t)FBTHREAD_STACK_MIN ? stack_size : (ssize_t)FBTHREAD_STACK_MIN;
+#ifdef HOST_DARWIN
+	/* pthread_attr_setstacksize() of Darwin only takes multiples of the page size */
+	{
+		ssize_t page_size = getpagesize( );
+		stack_size = (stack_size + page_size - 1) / page_size * page_size;
+	}
 #endif
 
 	pthread_attr_setstacksize( &tattr, stack_size );

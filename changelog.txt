@@ -124,7 +124,7 @@ Version 1.20.0
 - gas64: fixes for profiling (-profile), byval UDTs copied on the stack, '-NNN[rbp] + 8' operands and MPUSH array size (SARG)
 - gas64: linux and freebsd: the objects had no .note.GNU-stack section, ld made the stack of the programs executable and warned 'missing .note.GNU-stack section implies executable stack'
 - rtlib: darwin: the cycle profiler (-profile) used the __start_/__stop_ section symbols of ELF, Mach-O uses section$start$/section$end$
-- rtlib: darwin: THREADCREATE without a stack size took the tiny minimum of darwin, it takes at least 8 MB now
+- rtlib: darwin: THREADCREATE without a stack size took the tiny minimum of darwin, it takes 8 MB now; a given size is rounded up to a multiple of the page size
 - makefile: darwin: ffi.h is taken from usr/include/ffi of the SDK of macOS (there is no /usr/include), and the rtlib is built for the same minimum macOS version as fbc gives to the programs (MACOSX_DEPLOYMENT_TARGET, 11.0 by default)
 
 
