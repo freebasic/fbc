@@ -44,6 +44,49 @@
 		&h00000000UL, &h00003080UL, &h000E2080UL, &h03C82080UL, &hFA082080UL, &h82082080UL _
 	}
 
+'' the bytes of the file are read in blocks: a get #, an eof() and the seek in them for
+'' each character took most of the time of the compiler with big sources
+#define UTF8_BLOCKSIZE 8192
+
+	dim shared as ubyte utf8_block(0 to UTF8_BLOCKSIZE-1)
+	dim shared as integer utf8_blockpos, utf8_blocklen
+
+'':::::
+private function hUTF8ReadByte( byref b as ubyte ) as integer
+	dim as longint filepos = any
+
+	if( utf8_blockpos >= utf8_blocklen ) then
+		utf8_blockpos = 0
+		utf8_blocklen = 0
+		if( eof( env.inf.num ) ) then
+			return FALSE
+		end if
+		filepos = seek( env.inf.num )
+		if( get( #env.inf.num, , utf8_block(0), UTF8_BLOCKSIZE ) <> 0 ) then
+			return FALSE
+		end if
+		utf8_blocklen = seek( env.inf.num ) - filepos
+		if( utf8_blocklen <= 0 ) then
+			utf8_blocklen = 0
+			return FALSE
+		end if
+	end if
+
+	b = utf8_block(utf8_blockpos)
+	utf8_blockpos += 1
+	function = TRUE
+end function
+
+'':::::
+'' the file position is the one after the last used character, like without the block
+private sub hUTF8EndRead( )
+	if( utf8_blockpos < utf8_blocklen ) then
+		seek #env.inf.num, seek( env.inf.num ) - (utf8_blocklen - utf8_blockpos)
+	end if
+	utf8_blockpos = 0
+	utf8_blocklen = 0
+end sub
+
 '':::::
 private function hUTF8ToChar( ) as integer static
 	dim as ubyte src(0 to 6)
@@ -56,11 +99,7 @@ private function hUTF8ToChar( ) as integer static
 	chars = 0
 
 	do while( chars < LEX_MAXBUFFCHARS )
-		if( eof( env.inf.num ) ) then
-			exit do
-		end if
-
-		if( get( #env.inf.num, , src(0) ) <> 0 ) then
+		if( hUTF8ReadByte( src(0) ) = FALSE ) then
 			exit do
 		end if
 
@@ -69,9 +108,11 @@ private function hUTF8ToChar( ) as integer static
 		c = 0
 		p = @src(0)
 		if( extbytes > 0 ) then
-			if( get( #env.inf.num, , src(1), extbytes ) <> 0 ) then
-				exit do
-			end if
+			for i = 1 to extbytes
+				if( hUTF8ReadByte( src(i) ) = FALSE ) then
+					src(i) = 0
+				end if
+			next
 
 			i = extbytes
 			do
@@ -95,6 +136,8 @@ private function hUTF8ToChar( ) as integer static
 		chars += 1
 	loop
 
+	hUTF8EndRead( )
+
 	function = chars
 
 end function
@@ -111,11 +154,7 @@ private function hUTF8ToUTF16LE( ) as integer static
 	chars = 0
 
 	do while( chars < LEX_MAXBUFFCHARS )
-		if( eof( env.inf.num ) ) then
-			exit do
-		end if
-
-		if( get( #env.inf.num, , src(0) ) <> 0 ) then
+		if( hUTF8ReadByte( src(0) ) = FALSE ) then
 			exit do
 		end if
 
@@ -124,9 +163,11 @@ private function hUTF8ToUTF16LE( ) as integer static
 		c = 0
 		p = @src(0)
 		if( extbytes > 0 ) then
-			if( get( #env.inf.num, , src(1), extbytes ) <> 0 ) then
-				exit do
-			end if
+			for i = 1 to extbytes
+				if( hUTF8ReadByte( src(i) ) = FALSE ) then
+					src(i) = 0
+				end if
+			next
 
 			i = extbytes
 			do
@@ -157,6 +198,8 @@ private function hUTF8ToUTF16LE( ) as integer static
 		chars += 1
 	loop
 
+	hUTF8EndRead( )
+
 	function = chars
 
 end function
@@ -173,11 +216,7 @@ private function hUTF8ToUTF32LE( ) as integer static
 	chars = 0
 
 	do while( chars < LEX_MAXBUFFCHARS )
-		if( eof( env.inf.num ) ) then
-			exit do
-		end if
-
-		if( get( #env.inf.num, , src(0) ) <> 0 ) then
+		if( hUTF8ReadByte( src(0) ) = FALSE ) then
 			exit do
 		end if
 
@@ -186,9 +225,11 @@ private function hUTF8ToUTF32LE( ) as integer static
 		c = 0
 		p = @src(0)
 		if( extbytes > 0 ) then
-			if( get( #env.inf.num, , src(1), extbytes ) <> 0 ) then
-				exit do
-			end if
+			for i = 1 to extbytes
+				if( hUTF8ReadByte( src(i) ) = FALSE ) then
+					src(i) = 0
+				end if
+			next
 
 			i = extbytes
 			do
@@ -207,6 +248,8 @@ private function hUTF8ToUTF32LE( ) as integer static
 		dst += 1
 		chars += 1
 	loop
+
+	hUTF8EndRead( )
 
 	function = chars
 
