@@ -252,8 +252,10 @@ private function regFindFarest _
 		end if
 	next
 
-	'' Only operands left (can only happen with byte registers)
+	'' Only operands left? That would give wrong code, so it must not go unnoticed.
+	'' (any register is taken, to be able to continue after the error)
 	if( r = INVALID ) then
+		errReportEx( FB_ERRMSG_INTERNAL, __FUNCTION__ )
 		maxdist = 0
 		for i as integer = 0 to this_->regs - 1
 			if( i <> reservedreg ) then
